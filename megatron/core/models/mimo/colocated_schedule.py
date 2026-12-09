@@ -56,6 +56,7 @@ def colocated_forward_backward_with_pp(
     forward_only: bool = False,
     inputs_pre_sliced: bool = False,
     lm_forward_step=None,
+    bubble_engine=None,
     **schedule_kwargs,
 ):
     """Three-phase colocated training: encoder batch -> LLM pipeline -> encoder backward.
@@ -82,11 +83,36 @@ def colocated_forward_backward_with_pp(
             language fields plus ``encoder_embeddings`` (detached views of the
             bridged encoder outputs). Defaults to a forward with the masked-sum
             loss of :func:`_loss_func`.
+        bubble_engine: Optional :class:`BubbleScheduleEngine` instance. When
+            provided for training steps (``not forward_only``) with
+            ``llm_grid`` PP > 1 and ``num_microbatches >= pp_size``, delegates
+            execution to the bubble-interleaved schedule instead of the
+            three-phase barrier schedule. Falls back cleanly to the standard
+            three-phase schedule for ``forward_only=True``, PP == 1, or
+            ``num_microbatches < pp_size``.
         **schedule_kwargs: Passed to forward_backward_pipelining_without_interleaving.
             Must include p2p_communicator, pg_collection, seq_length, micro_batch_size.
     """
     pp_group = llm_grid.get_pg("pp") if llm_grid and 'pp' in llm_grid.dim_names else None
     is_pp_first = pp_group is None or pp_group.rank() == 0
+
+    if (
+        bubble_engine is not None
+        and not forward_only
+        and pp_group is not None
+        and pp_group.size() > 1
+        and num_microbatches >= pp_group.size()
+    ):
+        return bubble_engine.forward_backward_step(
+            mimo_model=mimo_model,
+            data_iterator=data_iterator,
+            num_microbatches=num_microbatches,
+            encoder_grid=encoder_grid,
+            llm_grid=llm_grid,
+            encoder_name=encoder_name,
+            lm_forward_step=lm_forward_step,
+            **schedule_kwargs,
+        )
 
     # ── Phase 1: Encoder forward on full batch (one pass) ────────────────
     # All ranks participate (encoder is PP=1, communicate is collective).
@@ -176,8 +202,9 @@ def colocated_forward_backward_with_pp(
         for mb_out, mb in zip(enc_outs, lm_data):
             _broadcast_encoder_grad(mb['encoder_embeddings'], mb_out, pp_group, is_pp_first)
             for key, tensor in mb_out.items():
-                outputs.append(tensor)
-                grads.append(mb['encoder_embeddings'][key].grad)
+                if tensor.requires_grad:
+                    outputs.append(tensor)
+                    grads.append(mb['encoder_embeddings'][key].grad)
         if outputs:
             # One backward over the whole window: encoder collectives (TP, bridge)
             # run once per microbatch output, in the same order on every rank.
@@ -186,7 +213,7 @@ def colocated_forward_backward_with_pp(
         _broadcast_encoder_grad(detached_full, enc_out, pp_group, is_pp_first)
         for key in enc_out:
             grad = detached_full[key].grad
-            if grad is not None:
+            if grad is not None and enc_out[key].requires_grad:
                 torch.autograd.backward(enc_out[key], grad_tensors=grad)
 
     # Single post-Phase-3 finalize: reduces LLM grads (from Phase 2) and

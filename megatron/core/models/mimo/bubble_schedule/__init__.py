@@ -1,7 +1,14 @@
 # Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Bubble-interleaved colocated MIMO scheduling IR, planner, and P2P transport."""
+"""Bubble-interleaved colocated MIMO scheduling IR, planner, transport, and engine."""
 
+from megatron.core.models.mimo.bubble_schedule.engine import (
+    DECOUPLED_BWD_INPUTS_KEY,
+    P1_WIN_SHARD_KEY,
+    P3_WIN_SHARD_KEY,
+    BubbleEngineConfig,
+    BubbleScheduleEngine,
+)
 from megatron.core.models.mimo.bubble_schedule.ir import (
     BackwardPlacement,
     GradDelivery,
@@ -22,11 +29,16 @@ from megatron.core.models.mimo.bubble_schedule.transport import (
 
 __all__ = [
     "BackwardPlacement",
+    "BubbleEngineConfig",
+    "BubbleScheduleEngine",
     "ChunkLedger",
+    "DECOUPLED_BWD_INPUTS_KEY",
     "DecoupledPlannerConfig",
     "DecoupledWinPlanPlanner",
     "GradDelivery",
     "MicrobatchSpec",
+    "P1_WIN_SHARD_KEY",
+    "P3_WIN_SHARD_KEY",
     "ReplicaTransport",
     "StepSchedule",
     "StepTimer",
