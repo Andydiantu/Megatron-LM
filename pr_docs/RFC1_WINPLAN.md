@@ -5,7 +5,7 @@
 > **Related upstream work**: `#4784` (`@yashaswikarnati`), `#5839` (`@yashaswikarnati`), `#8783` (`@zhongbozhu`), `#4790` (`@liding-nv`)
 > **Independent prerequisite bug fixes (ready directly on `main`)**:
 > - **PR-1** (`pr1-mimo-optimizer-decoupled-grad`): Pass `use_precision_aware_optimizer_no_fp8_or_ds_fp8` to `clip_grad` in `MimoOptimizer.step` (Main: 1 file `+1/-1`; Tests: 1 file `+94`).
-> - **PR-2** (`pr2-qwen3vl-empty-vision-grid`): Guard empty `grid_thw` (text-only microbatches / empty encoder shards) with a lightweight scalar zero-weight DDP parameter anchor in `megatron/bridge/models/qwen_vl/modelling_qwen3_vl/vision_model.py` (Main: 1 file `+38/-0`; Tests: 1 file `+166`).
+> - **PR-2** (`pr2-qwen3vl-empty-vision-grid`): Guard empty `grid_thw` (text-only microbatches / empty encoder shards) with a lightweight scalar zero-weight DDP parameter anchor in `megatron/bridge/models/qwen_vl/modelling_qwen3_vl/vision_model.py` (Main: 1 file `+41/-0`; Tests: 1 file `+166`).
 
 ---
 
