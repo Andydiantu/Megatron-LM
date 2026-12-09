@@ -1,41 +1,47 @@
 <!-- Suggested PR Title: [MIMO] Add colocated ViT-in-PP-Bubble benchmark, functional resume test, and user guide -->
-<!-- Branch: pr8-mimo-bubble-example-and-bench | Base: pr7-mimo-encoder-offload | Commit: 987cff9 -->
+<!-- Branch: pr8-mimo-bubble-example-and-bench | Base: pr7-mimo-encoder-offload | Commit: 9c55dbefc -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
 # What does this PR do?
 
-Adds a reproducible zero-download + manifest-capable 4-mode benchmark suite (`native` / `winplan` / `bubble` / `bubble_offload`), an 8-GPU `torch_dist` resume functional test case, and user-guide documentation for colocated MIMO ViT-in-PP-Bubble scheduling and encoder offload.
+Adds a zero-download + manifest-capable 5-mode colocated MIMO benchmark (`plain` / `native` / `winplan` / `bubble` / `bubble_offload`), a true 3-process cold `torch_dist` checkpoint resume functional test, and a MyST user guide for ViT-in-PP-Bubble scheduling and encoder offload.
 
 ## Issue tracking
 
-Linked issue: <!-- Link RFC issue after creation -->
+Linked issue: <!-- Link RFC-2 issue after creation -->
 
-## Details
+## Motivation / Root Cause
 
-- **`examples/mimo/data/variable_vlm_mock.py`**: Deterministic skewed variable-resolution VLM mock batch generator (0..16 images/MB, mixed `grid_thw`, text-only MBs) plus optional JSONL manifest image loader (`load_manifest_samples`, `build_manifest_step_batches`).
-- **`examples/mimo/run_colocated_bubble_benchmark.py`** & **`examples/mimo/scripts/run_colocated_bubble_mock.sh`**: End-to-end 4-mode benchmark runner over standard `GPTModel` + `BenchmarkPatchPackedViT` with JSON output and optional `--checkpoint-dir` save/reload verification.
-- **`tests/functional_tests/test_cases/mimo/mimo_colocated_pp_bubble_resume_torch_dist/`**: 8-GPU (`PP=4, DP=2, M=8`) continuous vs `torch_dist` save/reload functional test (`model_config.yaml`, `golden_values_h20.json`, `test_mimo_colocated_pp_bubble_resume.py`).
+To make the throughput, memory, and mathematical-equivalence claims of RFC-1 and RFC-2 independently reproducible on any standard Megatron-LM GPU setup without external checkpoints or private datasets—and to guard `torch_dist` save/load compatibility with `BubbleEncoderOffload` in CI—we provide a self-contained benchmark harness, a multi-process cold-resume functional test, and end-user documentation.
+
+## Summary of Changes
+
+- **`examples/mimo/data/variable_vlm_mock.py`**: Deterministic skewed variable-resolution VLM batch generator (`0..16` images/MB, mixed `grid_thw`, text-only MBs) + optional JSONL image manifest loader (`load_manifest_samples`, `build_manifest_step_batches`).
+- **`examples/mimo/run_colocated_bubble_benchmark.py`** & **`examples/mimo/scripts/run_colocated_bubble_mock.sh`**: End-to-end 5-mode benchmark runner over standard `GPTModel` + patch-packed ViT with bit-identical initialization (`_SeededGPTModel` / `_SeededViT`), JSON output, and optional `--checkpoint-dir` save/reload verification.
+- **`tests/functional_tests/test_cases/mimo/mimo_colocated_pp_bubble_resume_torch_dist/`**: True 3-process 8-GPU (`PP=4 × DP=2, M=8, FP32, bubble_offload`) continuous (`0..5`) vs save-and-exit (`0..2`) → cold-start load (`3..5`) functional test verifying 6-step loss, all 8-rank model parameters, and all 8-rank real optimizer state tensors (`exp_avg`, `exp_avg_sq`, master weights).
 - **`docs/user-guide/features/mimo-colocated-bubble.md`** (linked in `docs/user-guide/features/index.md`): Architecture overview, Quick Start API, runtime notes, and reproducible H20-3e benchmarks.
 
-## Verification
+## Verification & Minimal Reproducer
 
-### Functional Resume Test (8× H20-3e)
+### 1. 3-Process Cold `torch_dist` Resume Functional Test (8× H20-3e)
 ```bash
 pytest -v tests/functional_tests/test_cases/mimo/mimo_colocated_pp_bubble_resume_torch_dist/test_mimo_colocated_pp_bubble_resume.py
 ```
-- Result: **1 passed** in 159.86s (`max_abs_diff = 9.4e-5` between continuous 6-step and step-2 `torch_dist` resume).
+- Result: **1 passed in 245.0s** (`PR8_COLD_FINAL_RC=0`), verifying 6-step loss (`< 1e-4`), all 8-rank model weights (`atol=1e-4`), and all 8-rank real optimizer state tensors.
 
-### Reproducible 8× H20-3e Benchmarks (PP=8, M=32, 48L h=3072 LLM + ViT, BF16, DistOpt + Overlap)
-| Dataset | `native` | `winplan` | `bubble` | `bubble_offload` (Peak Mem) |
-| --- | ---: | ---: | ---: | ---: |
-| Synthetic Skewed (16L ViT) | 4663.76 ms (31.22 GB) | 4352.00 ms (**1.072×**) | **4280.85 ms (1.089×)** | 4458.06 ms (**25.09 GB**, -6.13 GB) |
-| DocVQA 500 (24L ViT) | 4806.65 ms (33.43 GB) | 4294.51 ms (**1.119×**) | **4191.14 ms (1.147×)** | 5043.69 ms (**25.53 GB**, -7.91 GB) |
-| MMMU 300 (24L ViT) | 4895.42 ms (33.36 GB) | 4388.17 ms (**1.116×**) | **4056.79 ms (1.207×)** | 5117.04 ms (**25.52 GB**, -7.83 GB) |
+### 2. 5-Mode FP32 Split-Grad & All-Stage Parity (8× H20-3e, `PP=4 × DP=2, M=8, 3 steps, allow_tf32=False`)
+- `plain`, `native`, `winplan`, `bubble`, `bubble_offload` agree on Step-0 ViT pre-clip grad norm (`0.309134`, `0.00e+00` diff; elementwise `<= 4.80e-07`), Step-0 LLM pre-clip grad across S0–S3 (`<= 4.57e-06`), and post-3-step params (`<= 4.00e-04`).
 
-- Cumulative post-lint 8-GPU unit regression (`PR-3..PR-7`): **90 passed, 0 failed, 0 skipped**.
-- Guardrails: `tools/check_kernel_determinism_coverage.py --base-ref main` pass, `tests/unit_tests/test_check_process_group_usage.py` (29 passed), `tools/check_process_group_usage.py` (0 MIMO violations).
-- Lint: `black`, `isort`, `ruff`, `pylint` all pass (`rc=0`).
+### 3. Reproducible Multi-Node 2×8 H20-3e Benchmarks (`PP=8 × DP=2, M=32, GBS=64, ~13B GPT + 386M ViT, BF16`)
+| Dataset | `plain` | `native` | `winplan` | `bubble` | `bubble_offload` (Peak Mem) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Synthetic Skewed | 9536.5 ms (45.68 GB) | 9149.5 ms (46.10 GB) | **8419.5 ms (1.133×)** | 8545.8 ms (1.116×) | 8795.6 ms (**37.06 GB**, -8.62 GB) |
+| DocVQA 500 | 8902.0 ms (48.09 GB) | 9016.5 ms (46.88 GB) | **8241.9 ms (1.080×)** | 8279.8 ms (1.075×) | 8895.8 ms (**37.07 GB**, -11.02 GB) |
+| MMMU 300 | 9273.7 ms (50.99 GB) | 9029.5 ms (46.28 GB) | 8679.2 ms (1.069×) | **8340.2 ms (1.112×)** | 10152.5 ms (**37.07 GB**, -13.92 GB) |
+
+- Single-node 8× H20-3e (`PP=8 × DP=1, M=32, 48L h=3072 GPT + ViT, --planner-cap-scale 0.6`): `bubble` reaches **1.089×** (Synthetic), **1.147×** (DocVQA 500), **1.207×** (MMMU 300) vs `native`; `bubble_offload` cuts peak memory by **-6.13 to -7.91 GB**.
+- Guardrails & Lint: `check_kernel_determinism_coverage.py` pass, `check_process_group_usage.py` 0 MIMO violations, `black`/`isort`/`ruff`/`pylint` pass (`rc=0`).
 
 ## Code provenance
 
@@ -52,16 +58,3 @@ Original implementation authored for `NVIDIA/Megatron-LM` (no external code copi
 - [x] I have added proper typing to my code
 - [x] I have added relevant documentation
 - [x] I have run `black`, `isort`, `ruff`, and `pylint` matching `tools/autoformat.sh`
-### Extended Verification (2026-12-06, SHA `a07b1e6`)
-
-1. **True Cross-Process Cold `torch_dist` Resume (8× H20-3e, `PP=4 × DP=2, M=8, FP32, bubble_offload`)**:
-   - 3 independent OS `torchrun --nproc_per_node=8` processes: Continuous (steps `0..5`) vs Save-and-Exit (steps `0..2`) → Cold-Start Load (steps `3..5`).
-   - Result: **PASS (`1 passed in 236.67s`, `PR8_RESUME_RC=0`)** — 6-step Loss parity (`< 1e-4`), ALL 8-rank model parameters (`atol=1e-4`), and ALL 8-rank real optimizer state tensors (`exp_avg`, `exp_avg_sq`, master weights, non-empty asserted) match.
-2. **Fair Non-Colocated `plain` Baseline + 5-Mode FP32 Parity (8× H20-3e, `PP=4 × DP=2, M=8, 3 steps`)**:
-   - `plain` (ViT inline on PP stage 0 only, DDP over `llm_dp`), `native`, `winplan`, `bubble`, `bubble_offload` share bit-identical init (`_SeededGPTModel` / `_SeededViT`), inputs, `calculate_per_token_loss=True`, `DistributedOptimizer`, and `clip_grad=1.0`.
-   - Step-0 Loss `10.417575` (`0.00e+00` diff), Step-0 global `grad_norm 1.351884` (`0.00e+00` diff), 3-step max loss diff `<= 6.00e-06`, all 54/54 Stage-0 params + 19/19 Stage-3 params `max_diff <= 2.35e-04`.
-3. **2×8 NVIDIA H20-3e Multi-Node 5-Mode A/B (`PP=8 × DP=2, M=32, GBS=64, 64L h=4096 ~13B GPT + 24L h=1152 386M ViT, BF16, 8 steps / 2 warmup`)**:
-   - Topology: `r0..r7` on `mccx201` (`dp=0`), `r8..r15` on `mccx202` (`dp=1`); `pp_groups_cross_node=False` (NVLink), `llm_dp_groups_cross_node=True`, `enc_dp_groups_cross_node=True` (InfiniBand RDMA).
-   - **Synthetic Skewed**: `plain 9536.5 ms (45.68 GB)` | `native 9149.5 ms (46.10 GB)` | `winplan 8419.5 ms (1.133× vs plain, 39.19 GB)` | `bubble 8545.8 ms (1.116× vs plain, 40.08 GB / s0 39.19 GB)` | `bubble_offload 8795.6 ms (1.084× vs plain, 37.06 GB, -8.62 GB)`. Step-0 Loss `11.184079–11.184135`.
-   - **DocVQA 500**: `plain 8902.0 ms (48.09 GB)` | `native 9016.5 ms (0.987×, 46.88 GB)` | `winplan 8241.9 ms (1.080× vs plain / 1.094× vs native, 39.22 GB)` | `bubble 8279.8 ms (1.075× vs plain / 1.089× vs native, 41.92 GB / s0 39.21 GB)` | `bubble_offload 8895.8 ms (1.001× vs plain, 37.07 GB, -11.02 GB)`. Step-0 Loss `11.191512` (exact `0.00e+00` across all 5 modes).
-   - **MMMU 300**: `plain 9273.7 ms (50.99 GB)` | `native 9029.5 ms (46.28 GB)` | `winplan 8679.2 ms (1.069× vs plain, 39.22 GB)` | `bubble 8340.2 ms (1.112× vs plain / 1.083× vs native, 42.34 GB / s0 39.21 GB)` | `bubble_offload 10152.5 ms (0.913× vs plain, 37.07 GB, -13.92 GB)`. Step-0 Loss `11.191355–11.191366`.

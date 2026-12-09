@@ -19,12 +19,12 @@ We propose **ViT-in-PP-Bubble + Schedule-Aware Encoder Offload** as a modular, o
 
 ## Proposed PR Stack (4 Modular PRs on top of RFC-1 / PR-5)
 
-| PR | Branch | Scope & Key Files | Size (incl. tests) |
-| --- | --- | --- | --- |
-| **PR-6a** | [`pr6a-mimo-bubble-ir-transport`](https://github.com/Andydiantu/Megatron-LM/compare/pr5-mimo-colocated-winplan...pr6a-mimo-bubble-ir-transport) | Pure-CPU `StepSchedule` IR, static causality/deadlock verifier (`validate_step_schedule`), `DecoupledWinPlanPlanner` (LPT + 0/1 knapsack), and async `BubbleTransport` under `megatron/core/models/mimo/bubble_schedule/{ir,planner,transport}.py` (zero model/schedule intrusion) | 5 files (`+2276/-0`) |
-| **PR-6b** | [`pr6b-mimo-bubble-engine`](https://github.com/Andydiantu/Megatron-LM/compare/pr6a-mimo-bubble-ir-transport...pr6b-mimo-bubble-engine) | `BubbleScheduleEngine` (non-invasive 1F1B `P2PCommunicator` hooks, unconditionally restored in `try/finally`) integrated as an optional `bubble_engine` parameter in `colocated_forward_backward_with_pp` | 4 files (`+2674/-4`) |
-| **PR-7** | [`pr7-mimo-encoder-offload`](https://github.com/Andydiantu/Megatron-LM/compare/pr6b-mimo-bubble-engine...pr7-mimo-encoder-offload) | `BubbleEncoderOffload` (`PinnedHostArena` keyed async activation offload/prefetch + mid-pipeline encoder DDP `param_data`/`grad_data` shrink/regrow) in `megatron/core/models/mimo/encoder_offload.py` + coarse `offload_encoder` for 3-phase | 5 files (`+1491/-115`) |
-| **PR-8** | [`pr8-mimo-bubble-example-and-bench`](https://github.com/Andydiantu/Megatron-LM/compare/pr7-mimo-encoder-offload...pr8-mimo-bubble-example-and-bench) | Zero-download skewed VLM + real manifest 5-mode benchmark (`plain`/`native`/`winplan`/`bubble`/`bubble_offload`), 8-GPU 3-process cold `torch_dist` resume functional test, and MyST user guide | 8 files (`+2009/-0`) |
+| PR | Branch | Scope & Key Files | Main Code | Tests |
+| --- | --- | --- | --- | --- |
+| **PR-6a** | [`pr6a-mimo-bubble-ir-transport`](https://github.com/Andydiantu/Megatron-LM/compare/pr5-mimo-colocated-winplan...pr6a-mimo-bubble-ir-transport) | Pure-CPU `StepSchedule` IR, static causality/deadlock verifier (`validate_step_schedule`), `DecoupledWinPlanPlanner` (LPT + 0/1 knapsack), and async `BubbleTransport` under `megatron/core/models/mimo/bubble_schedule/{ir,planner,transport}.py` (zero model/schedule intrusion) | 4 new files (`+2074`) | 1 file (`+202`) |
+| **PR-6b** | [`pr6b-mimo-bubble-engine`](https://github.com/Andydiantu/Megatron-LM/compare/pr6a-mimo-bubble-ir-transport...pr6b-mimo-bubble-engine) | `BubbleScheduleEngine` (non-invasive 1F1B `P2PCommunicator` hooks, unconditionally restored in `try/finally`) integrated as an optional `bubble_engine` parameter in `colocated_forward_backward_with_pp` | 3 files (`+1700/-4`) | 1 file (`+974`) |
+| **PR-7** | [`pr7-mimo-encoder-offload`](https://github.com/Andydiantu/Megatron-LM/compare/pr6b-mimo-bubble-engine...pr7-mimo-encoder-offload) | `BubbleEncoderOffload` (`PinnedHostArena` keyed async activation offload/prefetch + mid-pipeline encoder DDP `param_data`/`grad_data` shrink/regrow) in `megatron/core/models/mimo/encoder_offload.py` + coarse `offload_encoder` for 3-phase | 4 files (`+759/-115`) | 1 file (`+732`) |
+| **PR-8** | [`pr8-mimo-bubble-example-and-bench`](https://github.com/Andydiantu/Megatron-LM/compare/pr7-mimo-encoder-offload...pr8-mimo-bubble-example-and-bench) | Zero-download skewed VLM + real manifest 5-mode benchmark (`plain`/`native`/`winplan`/`bubble`/`bubble_offload`), 8-GPU 3-process cold `torch_dist` resume functional test, and MyST user guide (0 core library edits) | 3 examples (`+1551`) + 2 docs (`+182`) | 3 files (`+276`) |
 
 ---
 

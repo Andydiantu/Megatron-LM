@@ -4,8 +4,8 @@
 > **Builds on**: `NVIDIA/Megatron-LM#4784` (LLM `PP > 1` colocated MIMO)
 > **Related upstream work**: `#4784` (`@yashaswikarnati`), `#5839` (`@yashaswikarnati`), `#8783` (`@zhongbozhu`), `#4790` (`@liding-nv`)
 > **Independent prerequisite bug fixes (ready directly on `main`)**:
-> - **PR-1** (`pr1-mimo-optimizer-decoupled-grad`): Pass `use_precision_aware_optimizer_no_fp8_or_ds_fp8` to `clip_grad` in `MimoOptimizer.step` (2 files, `+95/-1`).
-> - **PR-2** (`pr2-qwen3vl-empty-vision-grid`): Guard empty `grid_thw` (text-only microbatches / empty encoder shards) with a lightweight scalar zero-weight DDP parameter anchor in `megatron/bridge/models/qwen_vl/modelling_qwen3_vl/vision_model.py` (2 files, `+204/-0`).
+> - **PR-1** (`pr1-mimo-optimizer-decoupled-grad`): Pass `use_precision_aware_optimizer_no_fp8_or_ds_fp8` to `clip_grad` in `MimoOptimizer.step` (Main: 1 file `+1/-1`; Tests: 1 file `+94`).
+> - **PR-2** (`pr2-qwen3vl-empty-vision-grid`): Guard empty `grid_thw` (text-only microbatches / empty encoder shards) with a lightweight scalar zero-weight DDP parameter anchor in `megatron/bridge/models/qwen_vl/modelling_qwen3_vl/vision_model.py` (Main: 1 file `+38/-0`; Tests: 1 file `+166`).
 
 ---
 
@@ -17,17 +17,17 @@ In colocated Multimodal (MIMO) training where vision encoders are data-parallel 
 2. **Fixed-row assumption and missing destination `CP > 1` backward scatter in `ColocatedBridgeCommunicator`**: Variable-resolution and text-only microbatches produce different numbers of visual tokens on every encoder rank (including `0` rows), breaking equal-row communication assumptions; additionally, when LLM `CP > 1`, backward visual gradients must be summed across destination CP ranks before returning to the encoder.
 3. **Severe per-microbatch load skew in baseline 3-phase colocated execution**: Assigning vision encoding statically per microbatch (`j % PP`) stalls every rank at Phase-1 and Phase-3 barriers waiting on whichever microbatch happens to carry the heaviest high-resolution or multi-image load.
 
-We propose a **small, non-invasive, 3-PR stack** (~1.1K core LoC, **zero changes to `pipeline_parallel/schedules.py`**) that closes all three gaps with strict mathematical equivalence (identical loss, gradients, and optimizer updates vs non-colocated `plain` and baseline `native` 3-phase).
+We propose a **small, non-invasive, 3-PR stack** (**~680 lines of core code** across 5 files + **~970 lines of unit tests**, **zero changes to `pipeline_parallel/schedules.py`**) that closes all three gaps with strict mathematical equivalence (identical loss, gradients, and optimizer updates vs non-colocated `plain` and baseline `native` 3-phase).
 
 ---
 
 ## Proposed PR Stack (3 Focused PRs on top of `#4784`)
 
-| PR | Branch | Scope & Key Files | Size (incl. tests) |
-| --- | --- | --- | --- |
-| **PR-3** | [`pr3-mimo-finalize-grad-scaling`](https://github.com/Andydiantu/Megatron-LM/compare/base-pr4784...pr3-mimo-finalize-grad-scaling) | Align encoder DDP gradient scaling with LLM in `megatron/core/models/mimo/_finalize.py` across all valid `(calculate_per_token_loss, average_in_collective)` combinations for both `fan_in` and `fan_out` hetero-DP | 2 files (`+603/-8`) |
-| **PR-4** | [`pr4-colocated-variable-rows-and-cp`](https://github.com/Andydiantu/Megatron-LM/compare/pr3-mimo-finalize-grad-scaling...pr4-colocated-variable-rows-and-cp) | Variable-row routing (`_ColocatedCommunicateRows`), destination `CP > 1` backward scatter (`_sum_over_dest_cp`), topology validation, and `inputs_pre_sliced` per-microbatch encoding in `colocated_communicator.py`, `model/base.py`, `colocated_schedule.py` | 5 files (`+501/-64`) |
-| **PR-5** | [`pr5-mimo-colocated-winplan`](https://github.com/Andydiantu/Megatron-LM/compare/pr4-colocated-variable-rows-and-cp...pr5-mimo-colocated-winplan) | Pure-Python, zero-communication, attention-aware window-level visual sharding planner (`WindowShardPlan` & `plan_window_subset`) in `megatron/core/models/mimo/colocated_winplan.py` | 2 files (`+548/-0`) |
+| PR | Branch | Scope & Key Files | Main Code | Tests |
+| --- | --- | --- | --- | --- |
+| **PR-3** | [`pr3-mimo-finalize-grad-scaling`](https://github.com/Andydiantu/Megatron-LM/compare/base-pr4784...pr3-mimo-finalize-grad-scaling) | Align encoder DDP gradient scaling with LLM in `megatron/core/models/mimo/_finalize.py` across all valid `(calculate_per_token_loss, average_in_collective)` combinations for both `fan_in` and `fan_out` hetero-DP | 1 file (`+61/-8`) | 1 file (`+542`) |
+| **PR-4** | [`pr4-colocated-variable-rows-and-cp`](https://github.com/Andydiantu/Megatron-LM/compare/pr3-mimo-finalize-grad-scaling...pr4-colocated-variable-rows-and-cp) | Variable-row routing (`_ColocatedCommunicateRows`), destination `CP > 1` backward scatter (`_sum_over_dest_cp`), topology validation, and `inputs_pre_sliced` per-microbatch encoding in `colocated_communicator.py`, `model/base.py`, `colocated_schedule.py` | 3 files (`+302/-58`) | 2 files (`+199/-6`) |
+| **PR-5** | [`pr5-mimo-colocated-winplan`](https://github.com/Andydiantu/Megatron-LM/compare/pr4-colocated-variable-rows-and-cp...pr5-mimo-colocated-winplan) | Pure-Python, zero-communication, attention-aware window-level visual sharding planner (`WindowShardPlan` & `plan_window_subset`) in `megatron/core/models/mimo/colocated_winplan.py` | 1 new file (`+316`) | 1 file (`+232`) |
 
 > **Scope discipline**: This RFC intentionally stops at balanced 3-phase colocated execution (`WinPlan`). No 1F1B P2P hooks and no encoder CPU offloading are introduced here.
 
@@ -45,7 +45,7 @@ We propose a **small, non-invasive, 3-PR stack** (~1.1K core LoC, **zero changes
 - Supports `inputs_pre_sliced=True` in `colocated_forward_backward_with_pp` so variable-resolution microbatches can be encoded per microbatch without assuming uniform tensor shapes across the window.
 
 ### 3. Attention-Aware Window Sharding — `WindowShardPlan` (PR-5)
-- Given lightweight host-side `grid_thw` metadata across an accumulation window (or any subset of microbatches via `plan_window_subset`), estimates per-image cost with an attention-aware model ($N + N^2 / c$, where $N$ is patch count) and assigns images across encoder DP ranks using deterministic Longest-Processing-Time (LPT) bin packing.
+- Given lightweight host-side `grid_thw` metadata across an accumulation window (or any subset of microbatches via `plan_window_subset`), expands visual entries into frame-level atomic units (`t=1`), estimates per-frame cost (`patches`, `cost` $p + p^2 / 6600$, or `images`), and computes the exact order-preserving min-max contiguous partition (`partition_minmax`, binary search + greedy fill) across encoder DP ranks.
 - **Zero planning collectives**: every rank runs the exact same deterministic Python planner on the same metadata and obtains identical send/recv row layouts and restore indices.
 - **Zero changes to model math**: visual embeddings are routed back into their exact original microbatch and token positions before entering LLM Stage 0.
 

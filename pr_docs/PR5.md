@@ -1,29 +1,38 @@
 <!-- Suggested PR Title: [MIMO] Add attention-aware window-level visual sharding planner (WinPlan) -->
-<!-- Branch: pr5-mimo-colocated-winplan | Base: pr4-colocated-variable-rows-and-cp | Commit: 90c194c -->
+<!-- Branch: pr5-mimo-colocated-winplan | Base: pr4-colocated-variable-rows-and-cp | Commit: 11a7fdacc -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
 # What does this PR do?
 
-Adds a pure-Python, zero-collective, attention-aware window-level visual sharding planner (`WindowShardPlan`, `WinSegment`, `plan_window_subset`) that balances heterogeneous variable-resolution images across all colocated encoder DP ranks within an accumulation window.
+Adds a standalone, pure-Python, zero-collective window-level visual sharding planner (`WindowShardPlan`, `WinSegment`, `plan_window_subset`, `slice_visual_tensors_for_slot`) in `megatron/core/models/mimo/colocated_winplan.py` to eliminate per-microbatch encoder load imbalance in colocated MIMO training.
 
 ## Issue tracking
 
-Linked issue: <!-- Link RFC issue after creation -->
+Linked issue: <!-- Link RFC-1 issue after creation -->
 
-## Details
+## Motivation / Root Cause
 
-- **`megatron/core/models/mimo/colocated_winplan.py`**: Implements LPT bin-packing at image/temporal-window granularity, deterministic offset mapping (`mb_row_offsets`, `slot_row_offsets`), and load-imbalance telemetry (`max_over_ideal`).
-- Supports empty microbatches (text-only), mixed resolutions, and patch/cost/image balance modes.
-- **Unit Test**: `tests/unit_tests/models/mimo/test_mimo_colocated_winplan.py` (10 test cases covering exact row/patch conservation, empty windows, extreme skew balance, and round-trip tensor scatter/gather equivalence).
+In real multimodal datasets (e.g., DocVQA, MMMU, mixed text + high-resolution documents), visual load varies dramatically across microbatches (from 0 images to 16+ high-res images). In baseline 3-phase colocated execution (`#4784`), assigning each encoder DP rank a fixed microbatch causes all other ranks to stall at Phase-1 / Phase-3 synchronization barriers waiting on the single heaviest microbatch, while also spiking peak memory on that rank.
 
-## Verification
+## Summary of Changes & Design Rationale
+
+- **`megatron/core/models/mimo/colocated_winplan.py`** (+316, new standalone file, zero edits to existing code):
+  - **Order-preserving exact min-max partition (`partition_minmax`)**: Expands `(t, h, w)` visual entries across any microbatch subset (`mbs`) into frame-level atomic units (`t == 1`), weights each frame by `patches` (`h*w`), attention-aware `cost` (`p + p^2 // 6600`), or `images` (`1`), and computes the **exact optimal contiguous `P`-way partition minimizing max stage load** via binary search + greedy fill (`O(N log sum(w))`).
+  - **Why contiguous order-preserving partitioning instead of arbitrary bin-packing (e.g. LPT)**: Preserving global row order means downstream variable-row bridge routing (`PR-4`) reconstructs every microbatch's embeddings in exact original order with **zero extra permutation/unpermutation collectives**.
+  - **Zero control-plane communication**: Every rank in a replica sees identical host `grid_thw` metadata and deterministically derives the exact same `WindowShardPlan`.
+  - **Adjacent frame coalescing + empty-slot safety**: Coalesces consecutive frames of the same `(mb, entry_idx)` into a single `WinSegment`, enforces strict row conservation (`sum(slot_rows) == total_rows`), and `slice_visual_tensors_for_slot()` returns properly typed/shaped `(0, *tail)` / `(0, 3)` tensors for empty slots.
+- **`tests/unit_tests/models/mimo/test_mimo_colocated_winplan.py`** (+232): 10 unit tests covering `partition_minmax` optimality, row/patch conservation, video temporal-frame splitting, empty/text-only windows, extreme skew reduction (`max_over_ideal`), and round-trip tensor slice/concat equivalence.
+
+## Verification & Minimal Reproducer
 
 ```bash
-torchrun --nproc_per_node=8 -m pytest -v tests/unit_tests/models/mimo/test_mimo_colocated_winplan.py
+pytest -v tests/unit_tests/models/mimo/test_mimo_colocated_winplan.py
 ```
-- Result: **10 passed** on all 8 ranks (0 failed, 0 skipped).
-- Lint: `black`, `isort`, `ruff`, `pylint` all pass (`rc=0`).
+
+- Result: **10 passed** (0 failed, 0 skipped; pure CPU + optional CUDA tensor check).
+- End-to-end 2×8 H20-3e (`PP=8 × DP=2`, ~13B GPT + 386M ViT) speedup vs `native` 3-phase: **1.087×** (Synthetic Skewed), **1.094×** (DocVQA 500), **1.040×** (MMMU 300), with **-6.5 to -11.8 GB** lower peak GPU memory vs `plain` (see RFC-1).
+- Lint: `black`, `isort`, `ruff`, `pylint` pass (`rc=0`).
 
 ## Code provenance
 

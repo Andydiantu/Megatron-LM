@@ -1,28 +1,46 @@
 <!-- Suggested PR Title: [MIMO] Fix decoupled_grad flag passed to clip_grad in MimoOptimizer.step -->
-<!-- Branch: pr1-mimo-optimizer-decoupled-grad | Base: main | Commit: e77be6a -->
+<!-- Branch: pr1-mimo-optimizer-decoupled-grad | Base: main | Commit: dd9e2615f -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
 # What does this PR do?
 
-Fixes a bug in `MimoOptimizer.step()` where `decoupled_grad` was not forwarded correctly when calling `clip_grad`, causing incorrect gradient-norm clipping behavior for submodules using decoupled fp32 main gradients.
+Fixes a 1-line bug in `MimoOptimizer.step()` where `clip_grad_by_total_norm_fp32` receives `opt.config.use_precision_aware_optimizer` instead of `opt.config.use_precision_aware_optimizer_no_fp8_or_ds_fp8`, aligning MIMO gradient clipping with `MegatronOptimizer.clip_grad_norm`.
 
 ## Issue tracking
 
-Linked issue: <!-- Link RFC issue after creation -->
+Linked issue: <!-- Link RFC-1 issue after creation -->
 
-## Details
+## Motivation / Root Cause
 
-- **File**: `megatron/core/models/mimo/optimizer.py` (1-line surgical fix).
-- **Unit Test**: `tests/unit_tests/models/mimo/test_mimo_optimizer_clip_grad.py` verifies both decoupled and non-decoupled gradient clipping paths and checks grad norms.
+In `megatron/core/models/mimo/optimizer.py` (line 105), `MimoOptimizer.step()` currently calls:
 
-## Verification
+```python
+clip_grad_by_total_norm_fp32(
+    params,
+    max_norm=opt.config.clip_grad,
+    total_norm=grad_norm,
+    use_decoupled_grad=opt.config.use_precision_aware_optimizer,
+)
+```
+
+Elsewhere in Megatron-LM (`MegatronOptimizer.clip_grad_norm` / `get_grad_norm_fp32`), `use_decoupled_grad` is derived from `config.use_precision_aware_optimizer_no_fp8_or_ds_fp8`. When precision-aware optimizer is combined with FP8 (`fp8_param` / DeepSpeed FP8), `use_precision_aware_optimizer` is `True` while `use_precision_aware_optimizer_no_fp8_or_ds_fp8` is `False` (gradients remain in `param.grad`, not `param.decoupled_grad`). Passing the raw `use_precision_aware_optimizer` flag causes `clip_grad_by_total_norm_fp32` to inspect `param.decoupled_grad` instead of `param.grad`, either failing or silently skipping clipping.
+
+## Summary of Changes
+
+- **`megatron/core/models/mimo/optimizer.py`** (+1/-1): Pass `opt.config.use_precision_aware_optimizer_no_fp8_or_ds_fp8` as `use_decoupled_grad` in `MimoOptimizer.step()`.
+- **`tests/unit_tests/models/mimo/test_mimo_optimizer_clip_grad.py`** (+94): Unit tests verifying the exact `use_decoupled_grad` flag forwarded to `clip_grad_by_total_norm_fp32` across standard, precision-aware non-FP8, precision-aware FP8, and stub-optimizer configs.
+
+## Verification & Minimal Reproducer
+
+The added unit test reproduces the mismatch directly (fails before this fix when `use_precision_aware_optimizer=True` and `use_precision_aware_optimizer_no_fp8_or_ds_fp8=False`, passes after):
 
 ```bash
 pytest -v tests/unit_tests/models/mimo/test_mimo_optimizer_clip_grad.py
 ```
+
 - Result: **5 passed** (0 failed, 0 skipped).
-- Lint: `black`, `isort`, `ruff`, `pylint` all pass (`rc=0`).
+- Lint: `black`, `isort`, `ruff`, `pylint` pass (`rc=0`).
 
 ## Code provenance
 
