@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [Bridge][Qwen3-VL] Handle empty grid_thw in Qwen3VLVisionModel.forward -->
-<!-- Branch: pr2-qwen3vl-empty-vision-grid | Base: main | Commit: 82085e2c1 -->
+<!-- Branch: pr2-qwen3vl-empty-vision-grid | Base: main | Commit: d5ceb7722 -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
@@ -24,7 +24,7 @@ In multimodal training with mixed text-only/vision batches or dynamic encoder DP
 
 ## Summary of Changes & Design Rationale
 
-- **`megatron/bridge/models/qwen_vl/modelling_qwen3_vl/vision_model.py`** (+41):
+- **`megatron/bridge/models/qwen/qwen3/modeling/vision_model.py`** (+41):
   - Early-return guard `if grid_thw.shape[0] == 0: return self._empty_output(hidden_states)`.
   - `_empty_output()` returns `(0, out_hidden_size)` plus a list of `(0, out_hidden_size)` tensors matching `len(deepstack_visual_indexes)`, aligned to `hidden_states.device` and `torch.get_autocast_dtype(device.type)` when autocast is active.
   - Under `torch.is_grad_enabled()`, builds a minimal single-element anchor across trainable parameters (`p.numel() > 0`):
