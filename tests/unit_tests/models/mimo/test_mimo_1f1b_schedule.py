@@ -7,6 +7,7 @@ Run with:
 """
 
 import logging
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from types import SimpleNamespace
 
@@ -198,6 +199,22 @@ def test_backward_step_skips_detached_output_with_explicit_none_grad(monkeypatch
 
 _active_grids: list = []
 _embedding_pg_cache: dict = {}
+
+
+def build_no_sync_func(mimo_model):
+    """Build a no_sync_func that stacks DDP no_sync over each sub-module."""
+
+    @contextmanager
+    def no_sync_func():
+        with ExitStack() as stack:
+            if mimo_model.language_model is not None:
+                stack.enter_context(mimo_model.language_model.no_sync())
+            for submodule in mimo_model.modality_submodules.values():
+                if submodule is not None:
+                    stack.enter_context(submodule.no_sync())
+            yield
+
+    return no_sync_func
 
 
 def create_hypercomm_grid(offset=0, tp=1, cp=1, pp=1, dp=1):
@@ -679,6 +696,7 @@ def get_mimo_model(
             ),
             ddp_config,
             use_layer_wise_distributed_optimizer=use_layer_wise_distributed_optimizer,
+            use_layer_wise_param_layout=True,
         )
     else:
         if mimo_model.language_model is not None:
