@@ -79,29 +79,40 @@ class ColocatedBridgeCommunicator:
         # and fan-out pair of attributes.
         self.gather_pg: Optional[dist.ProcessGroup] = None
         self.gather_group_ranks: List[List[int]] = []
+        # Every CP rank of a dest DP replica consumes the same rows but
+        # back-propagates only its own sequence chunk; the row gradient is the sum
+        # over the dest CP group.
+        self.dest_cp_pg: Optional[dist.ProcessGroup] = (
+            self.dest_grid.get_pg('cp') if self.dest_cp_size > 1 else None
+        )
 
         if self.src_dp_size > self.dest_dp_size:
             self.direction = BridgeDirection.FAN_IN
             self.scale = self.src_dp_size // self.dest_dp_size
+        elif self.dest_dp_size > self.src_dp_size:
+            self.direction = BridgeDirection.FAN_OUT
+            self.scale = self.dest_dp_size // self.src_dp_size
+        else:
+            self.direction = BridgeDirection.EQUAL
+            self.scale = 1
+        # Validate before creating subgroups: a misaligned layout raises on every
+        # rank (the check is global) without leaving half-built process groups.
+        self._validate_sample_alignment()
+
+        if self.direction is BridgeDirection.FAN_IN:
             self.gather_group_ranks = self._build_gather_groups(
                 iter_size=self.dest_dp_size,
                 sibling_tp_size=self.src_tp_size,
                 scale=self.scale,
                 rank_to_pos=self.rank_to_src_pos,
             )
-            self.gather_pg, _ = dist.new_subgroups_by_enumeration(
-                self.gather_group_ranks, backend='nccl'
-            )
-        elif self.dest_dp_size > self.src_dp_size:
-            self.direction = BridgeDirection.FAN_OUT
-            self.scale = self.dest_dp_size // self.src_dp_size
+        elif self.direction is BridgeDirection.FAN_OUT:
             self.gather_group_ranks = self._build_fan_out_gather_groups()
+        if self.gather_group_ranks:
             self.gather_pg, _ = dist.new_subgroups_by_enumeration(
                 self.gather_group_ranks, backend='nccl'
             )
-        else:
-            self.direction = BridgeDirection.EQUAL
-            self.scale = 1
+            self._validate_gather_order()
 
         logging.info(
             f"[Rank {self.current_rank}] ColocatedBridgeCommunicator: "
@@ -133,7 +144,10 @@ class ColocatedBridgeCommunicator:
                         f"{name} grid must have '{required}' dimension, "
                         f"got dim_names={grid.dim_names}"
                     )
-            if 'cp' in grid.dim_names:
+            # The dest (language) grid may use CP: every CP rank of a dest DP replica
+            # receives that replica's full rows and the language model shards the
+            # sequence afterwards. The src (encoder) must not shard its sequence.
+            if name == "src" and 'cp' in grid.dim_names:
                 cp_size = grid.shape[grid.dim_names.index('cp')]
                 if cp_size != 1:
                     raise ValueError(
@@ -173,30 +187,31 @@ class ColocatedBridgeCommunicator:
             if 'pp' in self.dest_grid.dim_names
             else 1
         )
+        self.dest_cp_size = (
+            self.dest_grid.shape[self.dest_grid.dim_names.index('cp')]
+            if 'cp' in self.dest_grid.dim_names
+            else 1
+        )
+        # Ranks of one dest DP replica (TP x CP x PP) all consume the same rows.
+        self.dest_replica_size = self.dest_tp_size * self.dest_cp_size * self.dest_pp_size
 
     def _build_rank_mappings(self):
         self.rank_to_src_pos: Dict[int, Tuple[int, int]] = {}
         self.rank_to_dest_pos: Dict[int, Tuple[int, int]] = {}
-        self.rank_to_dest_pp_pos: Dict[int, Tuple[int, int, int]] = {}
-        self.dest_pp_pos_to_rank: Dict[Tuple[int, int, int], int] = {}
 
         src_tp_groups = self.src_grid.get_rank_enum(['tp'])
         for dp_idx, tp_group in enumerate(src_tp_groups):
             for tp_idx, rank in enumerate(tp_group):
                 self.rank_to_src_pos[rank] = (dp_idx, tp_idx)
 
-        # Include destination PP when enumerating destination ranks so DP
-        # indices stay true DP coordinates instead of flattened (dp, pp)
-        # positions. Fan-out gather groups then stay within one PP stage.
-        dest_group_dims = ['tp', 'pp'] if 'pp' in self.dest_grid.dim_names else ['tp']
-        dest_tp_pp_groups = self.dest_grid.get_rank_enum(dest_group_dims)
-        for dp_idx, tp_pp_group in enumerate(dest_tp_pp_groups):
-            for local_idx, rank in enumerate(tp_pp_group):
-                pp_idx = local_idx // self.dest_tp_size if self.dest_pp_size > 1 else 0
-                tp_idx = local_idx % self.dest_tp_size
-                self.rank_to_dest_pos[rank] = (dp_idx, tp_idx)
-                self.rank_to_dest_pp_pos[rank] = (dp_idx, pp_idx, tp_idx)
-                self.dest_pp_pos_to_rank[(dp_idx, pp_idx, tp_idx)] = rank
+        # Enumerate whole dest DP replicas (TP x CP x PP) so dp_idx is the true DP
+        # index; local_idx is the rank's position inside its replica, the same
+        # enumeration order for every replica.
+        dest_replica_dims = [d for d in ('tp', 'cp', 'pp') if d in self.dest_grid.dim_names]
+        self.dest_replicas: List[List[int]] = self.dest_grid.get_rank_enum(dest_replica_dims)
+        for dp_idx, replica in enumerate(self.dest_replicas):
+            for local_idx, rank in enumerate(replica):
+                self.rank_to_dest_pos[rank] = (dp_idx, local_idx)
 
     @staticmethod
     def _build_gather_groups(
@@ -224,19 +239,65 @@ class ColocatedBridgeCommunicator:
         return groups
 
     def _build_fan_out_gather_groups(self) -> List[List[int]]:
-        """Build dest-side fan-out gather groups, preserving destination PP stage."""
+        """Dest-side fan-out gather groups: sibling replicas, same position inside them.
+
+        Each group holds, for one position inside a dest DP replica (TP x CP x PP),
+        the ranks of the ``scale`` sibling replicas fed by one src DP replica, in
+        DP order (= the all-gather concat order).
+        """
         groups: List[List[int]] = []
         for src_dp_idx in range(self.src_dp_size):
-            sibling_dp_indices = range(src_dp_idx * self.scale, (src_dp_idx + 1) * self.scale)
-            for dest_pp_idx in range(self.dest_pp_size):
-                for dest_tp_idx in range(self.dest_tp_size):
-                    group_ranks = []
-                    for dest_dp_idx in sibling_dp_indices:
-                        group_ranks.append(
-                            self.dest_pp_pos_to_rank[(dest_dp_idx, dest_pp_idx, dest_tp_idx)]
-                        )
-                    groups.append(group_ranks)
+            siblings = range(src_dp_idx * self.scale, (src_dp_idx + 1) * self.scale)
+            for local_idx in range(self.dest_replica_size):
+                groups.append([self.dest_replicas[d][local_idx] for d in siblings])
         return groups
+
+    def _validate_sample_alignment(self) -> None:
+        """Check that every rank's src and dest DP replicas cover the same samples.
+
+        Each module slices the global batch by its own DP index, so the
+        colocated transform is purely local only if, on every rank, the dest
+        replica's samples are a slot of the src replica's samples (fan-out),
+        the src replica's samples are a slot of the dest replica's (fan-in),
+        or both coincide (equal DP). Grid layouts that break this (e.g. a
+        destination with PP > 1 whose DP replicas are not contiguous rank
+        blocks, as with dim order ``[tp, cp, dp, pp]``) would otherwise bridge
+        rows between unrelated samples without any error.
+        """
+        for rank, (src_dp, _) in self.rank_to_src_pos.items():
+            dest_dp = self.rank_to_dest_pos[rank][0]
+            if self.direction is BridgeDirection.FAN_IN:
+                aligned = src_dp // self.scale == dest_dp
+            elif self.direction is BridgeDirection.FAN_OUT:
+                aligned = dest_dp // self.scale == src_dp
+            else:
+                aligned = src_dp == dest_dp
+            if not aligned:
+                raise ValueError(
+                    f"ColocatedBridgeCommunicator: rank {rank} is src DP {src_dp} but dest "
+                    f"DP {dest_dp} ({self.direction.value}, scale={self.scale}); the two "
+                    "layouts assign it unrelated samples. Order the destination grid so "
+                    "each DP replica is a contiguous block of ranks (dp outermost, e.g. "
+                    f"[tp, cp, pp, dp]); src dims={self.src_grid.dim_names}, "
+                    f"dest dims={self.dest_grid.dim_names}."
+                )
+
+    def _validate_gather_order(self) -> None:
+        """Group-local rank must equal the DP slot: all_gather concatenates in that order."""
+        positions = (
+            self.rank_to_dest_pos
+            if self.direction is BridgeDirection.FAN_OUT
+            else self.rank_to_src_pos
+        )
+        if self.current_rank not in positions:
+            return  # outside the grids: only took part in creating the subgroups
+        slot = positions[self.current_rank][0] % self.scale
+        group_rank = dist.get_rank(self.gather_pg)
+        if group_rank != slot:
+            raise RuntimeError(
+                f"ColocatedBridgeCommunicator: rank {self.current_rank} has gather-group "
+                f"rank {group_rank} but DP slot {slot}"
+            )
 
     def is_fan_in(self) -> bool:
         """True if src DP > dest DP (forward all-gathers)."""
@@ -273,16 +334,42 @@ class ColocatedBridgeCommunicator:
                 f"not divisible by {self.direction.value} scale={self.scale}."
             )
 
-    def communicate(self, tensor: torch.Tensor) -> torch.Tensor:
+    def communicate(
+        self, tensor: torch.Tensor, num_dest_rows: Optional[int] = None
+    ) -> torch.Tensor:
         """Transform ``tensor`` from src TP/DP layout to dest TP/DP layout.
 
-        Raises ``ValueError`` when FAN_OUT and the batch dim is not
-        divisible by ``scale``; FAN_IN only slices on the backward pass
-        and re-checks via ``get_slice_info`` there.
+        Without ``num_dest_rows`` the batch dim is split evenly: raises
+        ``ValueError`` when FAN_OUT and the batch dim is not divisible by
+        ``scale``; FAN_IN only slices on the backward pass and re-checks via
+        ``get_slice_info`` there.
+
+        ``num_dest_rows`` is the number of rows this rank's dest module
+        consumes (e.g. its image-placeholder count). With it, rows are routed
+        by the actual per-rank counts, exchanged inside the gather group, so
+        modality outputs whose length varies per sample (dynamic-resolution
+        images) and ranks without any modality tokens are bridged correctly.
+        Requires the rows on dim 0 (``dim_mapping['b'] == 0``).
         """
+        if num_dest_rows is not None and self.direction is not BridgeDirection.EQUAL:
+            if self.dim_mapping['b'] != 0:
+                raise ValueError("num_dest_rows requires rows on dim 0 (dim_mapping['b'] == 0)")
+            return _ColocatedCommunicateRows.apply(tensor, self, int(num_dest_rows))
         if self.direction is BridgeDirection.FAN_OUT:
             self._check_divisible(tensor.shape[self.dim_mapping['b']])
         return _ColocatedCommunicate.apply(tensor, self)
+
+    def gather_slot(self) -> int:
+        """This rank's position in its gather group (the all-gather concat order)."""
+        return dist.get_rank(self.gather_pg)
+
+    def exchange_row_counts(self, num_rows: int, device: torch.device) -> List[int]:
+        """All-gather one row count per gather-group member, in slot order."""
+        world_size = dist.get_world_size(self.gather_pg)
+        local = torch.tensor([num_rows], dtype=torch.int64, device=device)
+        counts = torch.empty(world_size, dtype=torch.int64, device=device)
+        dist.all_gather_into_tensor(counts, local, group=self.gather_pg)
+        return counts.tolist()
 
     def destroy(self) -> None:
         """Release the NCCL subgroup created by this communicator.
@@ -330,6 +417,7 @@ class _ColocatedCommunicate(torch.autograd.Function):
         """
         comm = ctx.comm
         batch_dim = ctx.batch_dim
+        grad_output = _sum_over_dest_cp(grad_output, comm)
 
         if comm.direction is BridgeDirection.FAN_OUT:
             return _all_gather_along_batch_dim(grad_output, comm.gather_pg, batch_dim), None
@@ -342,6 +430,80 @@ class _ColocatedCommunicate(torch.autograd.Function):
             )
 
         return grad_output.contiguous(), None
+
+
+class _ColocatedCommunicateRows(torch.autograd.Function):
+    """Per-row variant of ``_ColocatedCommunicate`` for variable row counts per rank.
+
+    FAN_OUT forward narrows this rank's ``num_dest_rows`` rows at the offset
+    given by the counts of the preceding gather-group slots; backward
+    all-gathers the variable-length gradients back into the full src rows.
+    FAN_IN forward all-gathers the variable-length src rows; backward narrows
+    this rank's rows.
+    """
+
+    @staticmethod
+    def forward(ctx, tensor: torch.Tensor, comm: ColocatedBridgeCommunicator, num_dest_rows: int):
+        """Route rows by the per-rank counts exchanged inside the gather group."""
+        ctx.comm = comm
+        slot = comm.gather_slot()
+        if comm.direction is BridgeDirection.FAN_OUT:
+            counts = comm.exchange_row_counts(num_dest_rows, tensor.device)
+            if sum(counts) != tensor.shape[0]:
+                raise ValueError(
+                    f"ColocatedBridgeCommunicator: dest ranks consume {sum(counts)} rows "
+                    f"({counts}) but the src output has {tensor.shape[0]}"
+                )
+            ctx.counts = counts
+            start = sum(counts[:slot])
+            return tensor.narrow(0, start, counts[slot]).contiguous()
+
+        counts = comm.exchange_row_counts(tensor.shape[0], tensor.device)
+        if sum(counts) != num_dest_rows:
+            raise ValueError(
+                f"ColocatedBridgeCommunicator: src ranks produce {sum(counts)} rows "
+                f"({counts}) but this dest rank consumes {num_dest_rows}"
+            )
+        ctx.counts = counts
+        ctx.start = sum(counts[:slot])
+        ctx.size = counts[slot]
+        return _all_gather_rows(tensor, comm.gather_pg, counts)
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor):
+        """Adjoint: all-gather for fan-out, narrow for fan-in."""
+        comm = ctx.comm
+        grad_output = _sum_over_dest_cp(grad_output, comm)
+        if comm.direction is BridgeDirection.FAN_OUT:
+            return _all_gather_rows(grad_output, comm.gather_pg, ctx.counts), None, None
+        return grad_output.narrow(0, ctx.start, ctx.size).contiguous(), None, None
+
+
+def _sum_over_dest_cp(grad: torch.Tensor, comm: ColocatedBridgeCommunicator) -> torch.Tensor:
+    """Complete a row gradient that each dest CP rank holds only for its sequence chunk."""
+    grad = grad.contiguous()
+    if comm.dest_cp_pg is not None:
+        dist.all_reduce(grad, group=comm.dest_cp_pg)
+    return grad
+
+
+def _all_gather_rows(tensor: torch.Tensor, group: dist.ProcessGroup, counts: List[int]):
+    """All-gather dim-0 slices of different lengths (``counts`` in group-rank order).
+
+    Pads every slice to the longest one (at least one row, so the collective
+    is never empty) and drops the padding after the gather.
+    """
+    longest = max(max(counts), 1)
+    src = tensor.contiguous()
+    if src.shape[0] != longest:
+        padded = src.new_zeros((longest,) + tuple(src.shape[1:]))
+        padded[: src.shape[0]] = src
+        src = padded
+    out = torch.empty(
+        (longest * len(counts),) + tuple(src.shape[1:]), dtype=src.dtype, device=src.device
+    )
+    dist.all_gather_into_tensor(out, src, group=group)
+    return torch.cat([out[i * longest : i * longest + n] for i, n in enumerate(counts)], dim=0)
 
 
 def _all_gather_along_batch_dim(

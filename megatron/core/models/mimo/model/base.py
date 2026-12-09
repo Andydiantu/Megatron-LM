@@ -1098,19 +1098,28 @@ class MimoModel(MegatronModule):
             comm.destroy()
         self.colocated_comms.clear()
 
-    def _apply_colocated_comms(self, modality_embeddings):
+    def _apply_colocated_comms(self, modality_embeddings, input_ids=None):
         """Transform encoder embeddings from encoder TP/DP to LLM TP/DP layout."""
         lang_key = MIMO_LANGUAGE_MODULE_KEY
         for modality_name in list(modality_embeddings.keys()):
             comm = self.colocated_comms.get((modality_name, lang_key))
             if comm is not None:
+                num_dest_rows = None
+                token_id = self.special_token_ids.get(modality_name)
+                if input_ids is not None and token_id is not None:
+                    num_dest_rows = int((input_ids == token_id).sum().item())
                 modality_embeddings[modality_name] = comm.communicate(
-                    modality_embeddings[modality_name]
+                    modality_embeddings[modality_name], num_dest_rows=num_dest_rows
                 )
         return modality_embeddings
 
-    def encode_and_communicate(self, modality_inputs):
-        """Run encoder forward + colocated TP/DP transform (collective)."""
+    def encode_and_communicate(self, modality_inputs, input_ids=None):
+        """Run encoder forward + colocated TP/DP transform (collective).
+
+        ``input_ids`` are the LLM-side token ids this rank consumes (all
+        microbatches of the window, any shape); with them the bridge routes
+        rows by placeholder count, see :meth:`_apply_colocated_comms`.
+        """
         modality_embeddings = {}
         for modality_name, submodule in self.modality_submodules.items():
             if (
@@ -1122,7 +1131,7 @@ class MimoModel(MegatronModule):
                 if embeddings is not None:
                     modality_embeddings[modality_name] = embeddings
         if self.colocated_comms:
-            modality_embeddings = self._apply_colocated_comms(modality_embeddings)
+            modality_embeddings = self._apply_colocated_comms(modality_embeddings, input_ids)
         return modality_embeddings
 
     def _forward_all_modules(
@@ -1150,7 +1159,7 @@ class MimoModel(MegatronModule):
             # reuse the precomputed embeddings for every LLM microbatch.
             modality_embeddings = encoder_embeddings
         else:
-            modality_embeddings = self.encode_and_communicate(modality_inputs)
+            modality_embeddings = self.encode_and_communicate(modality_inputs, input_ids)
 
         # Get text embeddings
         text_embeddings = self.get_text_embeddings(

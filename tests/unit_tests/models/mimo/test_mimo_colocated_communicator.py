@@ -231,12 +231,7 @@ class TestValidateGrids:
             make_comm(src_grid, dest_grid)
 
     @pytest.mark.parametrize(
-        "side,dim,expected",
-        [
-            ("src", "pp", "src PP must be 1"),
-            ("src", "cp", "CP must be 1"),
-            ("dest", "cp", "CP must be 1"),
-        ],
+        "side,dim,expected", [("src", "pp", "src PP must be 1"), ("src", "cp", "src CP must be 1")]
     )
     def test_pp_or_cp_gt_one_rejected(self, side, dim, expected):
         bad = {dim: 2, "tp": 2, "dp": 2}
@@ -255,6 +250,13 @@ class TestValidateGrids:
         # the LLM pipeline orchestration. The bridge only needs src PP=1.
         src_grid = create_hypercomm_grid(tp=4, dp=2)
         dest_grid = create_hypercomm_grid(tp=2, pp=2, dp=2)
+        make_comm(src_grid, dest_grid)
+
+    def test_dest_cp_gt_one_accepted(self):
+        # Dest CP>1 is valid: all CP ranks of a dest DP replica receive the
+        # replica's rows and backward sums row gradients over dest CP.
+        src_grid = create_hypercomm_grid(tp=4, dp=2)
+        dest_grid = create_hypercomm_grid(tp=2, cp=2, dp=2)
         make_comm(src_grid, dest_grid)
 
     def test_dp_not_divisible(self):

@@ -54,6 +54,8 @@ def colocated_forward_backward_with_pp(
     llm_grid: Optional[HyperCommGrid] = None,
     encoder_name: str = "images",
     forward_only: bool = False,
+    inputs_pre_sliced: bool = False,
+    lm_forward_step=None,
     **schedule_kwargs,
 ):
     """Three-phase colocated training: encoder batch -> LLM pipeline -> encoder backward.
@@ -66,6 +68,20 @@ def colocated_forward_backward_with_pp(
         llm_grid: LLM HyperCommGrid (for PP group).
         encoder_name: Modality name for the encoder (e.g., "images").
         forward_only: Skip backward passes if True.
+        inputs_pre_sliced: The iterator already yields, per microbatch, the
+            language fields of this rank's LLM DP shard and the modality inputs of
+            this rank's encoder DP shard (each module sliced by its own DP rank).
+            Encoder inputs may then use any layout the encoder accepts (e.g.
+            patch-packed images) and produce a variable number of rows per
+            sample: every microbatch is encoded and bridged on its own, with rows
+            routed by the placeholder count of its ``input_ids``. When False, the
+            original contract below applies (uniform 3D inputs, schedule-side
+            slicing).
+        lm_forward_step: Optional ``fn(microbatch, model) -> (output, loss_func)``
+            used for the LLM forward in Phase 2. ``microbatch`` holds the
+            language fields plus ``encoder_embeddings`` (detached views of the
+            bridged encoder outputs). Defaults to a forward with the masked-sum
+            loss of :func:`_loss_func`.
         **schedule_kwargs: Passed to forward_backward_pipelining_without_interleaving.
             Must include p2p_communicator, pg_collection, seq_length, micro_batch_size.
     """
@@ -75,17 +91,25 @@ def colocated_forward_backward_with_pp(
     # ── Phase 1: Encoder forward on full batch (one pass) ────────────────
     # All ranks participate (encoder is PP=1, communicate is collective).
     all_batches = [next(data_iterator) for _ in range(num_microbatches)]
-    full_encoder_input = _concat_encoder_inputs(all_batches, encoder_name)
-    _slice_for_encoder_dp(full_encoder_input, encoder_grid, llm_grid)
+    enc_outs: list = []
+    if inputs_pre_sliced:
+        # One encoder forward + bridge per microbatch keeps every bridged row in
+        # its microbatch: a single narrow over the whole window would not line up
+        # with per-microbatch LLM shards under fan-out.
+        enc_outs, lm_data = _encode_microbatches(mimo_model, all_batches)
+        enc_out, detached_full = None, None
+    else:
+        full_encoder_input = _concat_encoder_inputs(all_batches, encoder_name)
+        _slice_for_encoder_dp(full_encoder_input, encoder_grid, llm_grid)
 
-    enc_out = mimo_model.encode_and_communicate({encoder_name: full_encoder_input})
+        enc_out = mimo_model.encode_and_communicate({encoder_name: full_encoder_input})
 
-    # Detach so Phase 2 runs no encoder collectives; microbatch views accumulate
-    # .grad into detached_full.grad automatically.
-    detached_full = {k: v.detach().requires_grad_(True) for k, v in enc_out.items()}
-    lm_data = _build_lm_microbatches(
-        detached_full, all_batches, num_microbatches, encoder_grid, llm_grid
-    )
+        # Detach so Phase 2 runs no encoder collectives; microbatch views accumulate
+        # .grad into detached_full.grad automatically.
+        detached_full = {k: v.detach().requires_grad_(True) for k, v in enc_out.items()}
+        lm_data = _build_lm_microbatches(
+            detached_full, all_batches, num_microbatches, encoder_grid, llm_grid
+        )
 
     # ── Phase 2: LLM 1F1B pipeline ──────────────────────────────────────
     # Only LLM P2P communication (within PP group). No encoder collectives.
@@ -93,6 +117,8 @@ def colocated_forward_backward_with_pp(
 
     def _lm_forward_step(data_iterator_unused, model, *args):
         cached = next(cache_iter)
+        if lm_forward_step is not None:
+            return lm_forward_step(cached, model)
         forward_kwargs = dict(
             input_ids=cached['input_ids'],
             labels=cached['labels'],
@@ -118,7 +144,9 @@ def colocated_forward_backward_with_pp(
                 msq = pk.get('max_seqlen_q')
                 if msq is not None:
                     forward_kwargs['max_seqlen'] = (
-                        msq.unsqueeze(0) if isinstance(msq, torch.Tensor) and msq.ndim == 0 else msq
+                        msq
+                        if isinstance(msq, torch.Tensor)
+                        else torch.tensor([int(msq)], dtype=torch.int32, device=cu.device)
                     )
         output_tensor, loss_mask = model(**forward_kwargs)
         return output_tensor, partial(_loss_func, loss_mask)
@@ -143,7 +171,18 @@ def colocated_forward_backward_with_pp(
     # detached_full.grad was populated by Phase 2's per-microbatch LLM backward
     # (accumulated across microbatch view slices on PP stage 0).
     # Broadcast to PP stage 1+ then run one encoder backward for the full batch.
-    if not forward_only and enc_out:
+    if not forward_only and inputs_pre_sliced:
+        outputs, grads = [], []
+        for mb_out, mb in zip(enc_outs, lm_data):
+            _broadcast_encoder_grad(mb['encoder_embeddings'], mb_out, pp_group, is_pp_first)
+            for key, tensor in mb_out.items():
+                outputs.append(tensor)
+                grads.append(mb['encoder_embeddings'][key].grad)
+        if outputs:
+            # One backward over the whole window: encoder collectives (TP, bridge)
+            # run once per microbatch output, in the same order on every rank.
+            torch.autograd.backward(outputs, grad_tensors=grads)
+    elif not forward_only and enc_out:
         _broadcast_encoder_grad(detached_full, enc_out, pp_group, is_pp_first)
         for key in enc_out:
             grad = detached_full[key].grad
@@ -369,7 +408,9 @@ def _build_lm_microbatches(
     def _passthrough(batch_idx):
         b = all_batches[batch_idx]
         input_ids = b.get('input_ids')
-        if fan_out_scale > 1 and (b.get('packing_kwargs') is not None or b.get('cu_seqlens') is not None):
+        if fan_out_scale > 1 and (
+            b.get('packing_kwargs') is not None or b.get('cu_seqlens') is not None
+        ):
             # packing_kwargs (cu_seqlens / num_samples / max_seqlen) describes the
             # full encoder-DP batch, but input_ids/labels/... are narrowed to this
             # LLM-DP slot below. Slicing the data without recomputing the THD
@@ -420,6 +461,38 @@ def _build_lm_microbatches(
         mb_enc = {k: (v[:, s:e, :] if v.ndim == 3 else v[s:e, :]) for k, v in detached_full.items()}
         lm_data.append({'encoder_embeddings': mb_enc, **_passthrough(mb)})
     return lm_data
+
+
+def _encode_microbatches(mimo_model, all_batches):
+    """Phase 1 for pre-sliced batches: encode and bridge each microbatch.
+
+    Returns the live encoder outputs (graph kept for Phase 3) and the Phase 2
+    microbatches: the language fields plus detached leaf copies of the bridged
+    encoder outputs under ``encoder_embeddings``.
+    """
+    enc_outs, lm_data = [], []
+    for batch in all_batches:
+        out = mimo_model.encode_and_communicate(
+            batch.get('modality_inputs'), input_ids=batch.get('input_ids')
+        )
+        enc_outs.append(out)
+        lm_data.append(
+            {
+                'encoder_embeddings': {
+                    key: tensor.detach().requires_grad_(True) for key, tensor in out.items()
+                },
+                'input_ids': batch.get('input_ids'),
+                'labels': batch.get('labels'),
+                'loss_mask': batch.get('loss_mask'),
+                'position_ids': batch.get('position_ids'),
+                'attention_mask': batch.get('attention_mask'),
+                'packing_kwargs': batch.get('packing_kwargs'),
+                'cu_seqlens': batch.get('cu_seqlens'),
+                'cu_seqlens_padded': batch.get('cu_seqlens_padded'),
+                'max_seqlen': batch.get('max_seqlen'),
+            }
+        )
+    return enc_outs, lm_data
 
 
 def _broadcast_encoder_grad(detached_full, enc_out, pp_group, is_pp_first):
