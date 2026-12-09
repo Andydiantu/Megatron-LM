@@ -1542,116 +1542,122 @@ class BubbleScheduleEngine:
         if self.offloader is not None and hasattr(self.offloader, "begin_step"):
             self.offloader.begin_step(mimo_model, forward_only=False)
 
-        all_batches = [next(data_iterator) for _ in range(num_microbatches)]
-        self._encode_phase1(mimo_model, all_batches, encoder_name)
-        del all_batches
-        if self.offloader is not None and hasattr(self.offloader, "mem_mark"):
-            self.offloader.mem_mark("after_enc")
-
-        sched = self.schedule
-        assert sched is not None and self.transport is not None
-
-        # Pre-LLM start-bubble encoder forwards
-        self.forward_slot = "pre"
-        for j in sched.pre_mbs(self.transport.stage):
-            self._bubble_encode(j)
-        if (
-            self.offloader is not None
-            and not sched.aw0_mbs(self.transport.stage)
-            and hasattr(self.offloader, "offload_params_after_last_forward")
-        ):
-            self.offloader.offload_params_after_last_forward()
-        if self.offloader is not None:
-            if hasattr(self.offloader, "mem_mark"):
-                self.offloader.mem_mark("llm_start")
-            self.offloader.in_llm = True
-
-        cache_iter = iter(self.lm_data)
-
-        def _default_lm_step(cached: dict, model: Any):
-            forward_kwargs = dict(
-                input_ids=cached["input_ids"],
-                labels=cached["labels"],
-                loss_mask=cached["loss_mask"],
-                position_ids=cached["position_ids"],
-                attention_mask=cached["attention_mask"],
-                encoder_embeddings=cached["encoder_embeddings"],
-            )
-            if cached.get("cu_seqlens") is not None:
-                forward_kwargs["cu_seqlens"] = cached["cu_seqlens"]
-                if cached.get("cu_seqlens_padded") is not None:
-                    forward_kwargs["cu_seqlens_padded"] = cached["cu_seqlens_padded"]
-                if cached.get("max_seqlen") is not None:
-                    forward_kwargs["max_seqlen"] = cached["max_seqlen"]
-            elif cached.get("packing_kwargs"):
-                pk = cached["packing_kwargs"]
-                cu = pk.get("cu_seqlens_q")
-                if cu is not None:
-                    forward_kwargs["cu_seqlens"] = cu.unsqueeze(0) if cu.ndim == 1 else cu
-                    cu_pad = pk.get("cu_seqlens_q_padded")
-                    if cu_pad is not None:
-                        forward_kwargs["cu_seqlens_padded"] = (
-                            cu_pad.unsqueeze(0) if cu_pad.ndim == 1 else cu_pad
-                        )
-                    msq = pk.get("max_seqlen_q")
-                    if msq is not None:
-                        forward_kwargs["max_seqlen"] = (
-                            msq
-                            if isinstance(msq, torch.Tensor)
-                            else torch.tensor([int(msq)], dtype=torch.int32, device=cu.device)
-                        )
-            output_tensor, loss_mask = model(**forward_kwargs)
-            return output_tensor, functools.partial(cs._loss_func, loss_mask)
-
-        step_fn = lm_forward_step if lm_forward_step is not None else _default_lm_step
-
-        def _lm_step(_unused: Any, model: Any, *args: Any):
-            cached = next(cache_iter)
-            self._fill_rows(cached)
-            return step_fn(cached, model)
-
         try:
-            with (
-                self._scoped_p2p_hooks(),
-                cs._deferred_finalize(mimo_model.config) as (original_finalize, capture),
+            all_batches = [next(data_iterator) for _ in range(num_microbatches)]
+            self._encode_phase1(mimo_model, all_batches, encoder_name)
+            del all_batches
+            if self.offloader is not None and hasattr(self.offloader, "mem_mark"):
+                self.offloader.mem_mark("after_enc")
+
+            sched = self.schedule
+            assert sched is not None and self.transport is not None
+
+            # Pre-LLM start-bubble encoder forwards
+            self.forward_slot = "pre"
+            for j in sched.pre_mbs(self.transport.stage):
+                self._bubble_encode(j)
+            if (
+                self.offloader is not None
+                and not sched.aw0_mbs(self.transport.stage)
+                and hasattr(self.offloader, "offload_params_after_last_forward")
             ):
-                losses = sch.forward_backward_pipelining_without_interleaving(
-                    forward_step_func=_lm_step,
-                    data_iterator=cache_iter,
-                    model=[mimo_model],
-                    num_microbatches=num_microbatches,
-                    forward_only=False,
-                    **schedule_kwargs,
+                self.offloader.offload_params_after_last_forward()
+            if self.offloader is not None:
+                if hasattr(self.offloader, "mem_mark"):
+                    self.offloader.mem_mark("llm_start")
+                self.offloader.in_llm = True
+
+            cache_iter = iter(self.lm_data)
+
+            def _default_lm_step(cached: dict, model: Any):
+                forward_kwargs = dict(
+                    input_ids=cached["input_ids"],
+                    labels=cached["labels"],
+                    loss_mask=cached["loss_mask"],
+                    position_ids=cached["position_ids"],
+                    attention_mask=cached["attention_mask"],
+                    encoder_embeddings=cached["encoder_embeddings"],
+                )
+                if cached.get("cu_seqlens") is not None:
+                    forward_kwargs["cu_seqlens"] = cached["cu_seqlens"]
+                    if cached.get("cu_seqlens_padded") is not None:
+                        forward_kwargs["cu_seqlens_padded"] = cached["cu_seqlens_padded"]
+                    if cached.get("max_seqlen") is not None:
+                        forward_kwargs["max_seqlen"] = cached["max_seqlen"]
+                elif cached.get("packing_kwargs"):
+                    pk = cached["packing_kwargs"]
+                    cu = pk.get("cu_seqlens_q")
+                    if cu is not None:
+                        forward_kwargs["cu_seqlens"] = cu.unsqueeze(0) if cu.ndim == 1 else cu
+                        cu_pad = pk.get("cu_seqlens_q_padded")
+                        if cu_pad is not None:
+                            forward_kwargs["cu_seqlens_padded"] = (
+                                cu_pad.unsqueeze(0) if cu_pad.ndim == 1 else cu_pad
+                            )
+                        msq = pk.get("max_seqlen_q")
+                        if msq is not None:
+                            forward_kwargs["max_seqlen"] = (
+                                msq
+                                if isinstance(msq, torch.Tensor)
+                                else torch.tensor([int(msq)], dtype=torch.int32, device=cu.device)
+                            )
+                output_tensor, loss_mask = model(**forward_kwargs)
+                return output_tensor, functools.partial(cs._loss_func, loss_mask)
+
+            step_fn = lm_forward_step if lm_forward_step is not None else _default_lm_step
+
+            def _lm_step(_unused: Any, model: Any, *args: Any):
+                cached = next(cache_iter)
+                self._fill_rows(cached)
+                return step_fn(cached, model)
+
+            try:
+                with (
+                    self._scoped_p2p_hooks(),
+                    cs._deferred_finalize(mimo_model.config) as (original_finalize, capture),
+                ):
+                    losses = sch.forward_backward_pipelining_without_interleaving(
+                        forward_step_func=_lm_step,
+                        data_iterator=cache_iter,
+                        model=[mimo_model],
+                        num_microbatches=num_microbatches,
+                        forward_only=False,
+                        **schedule_kwargs,
+                    )
+            finally:
+                if self.offloader is not None:
+                    self.offloader.in_llm = False
+
+            if self.offloader is not None:
+                if hasattr(self.offloader, "mem_mark"):
+                    self.offloader.mem_mark("llm_end")
+                if hasattr(self.offloader, "start_restore_for_backward"):
+                    self.offloader.start_restore_for_backward()
+
+            # Post-LLM end-of-pipeline bubble backwards (stages 1..P-1)
+            self._owner_b_backward()
+
+            # Phase 3 tail transfer & balanced backward
+            self._p3_backward()
+
+            # Ensure encoder buffers are GPU-resident before grad sync / finalize even
+            # on stages with zero scheduled encoder backwards (e.g. text-only steps).
+            if self.offloader is not None and hasattr(self.offloader, "ensure_ready_for_backward"):
+                self.offloader.ensure_ready_for_backward()
+
+            # Under overlap_grad_reduce=True, dispatch encoder grad sync explicitly now
+            # that every stage's bubble and Phase-3 backward has finished.
+            _start_pending_encoder_grad_sync(mimo_model, force_all_reduce=capture.force_all_reduce)
+
+            if original_finalize is not None:
+                original_finalize(
+                    [mimo_model],
+                    capture.num_tokens,
+                    pg_collection=schedule_kwargs.get("pg_collection"),
+                    force_all_reduce=capture.force_all_reduce,
                 )
         finally:
-            if self.offloader is not None:
-                self.offloader.in_llm = False
-
-        if self.offloader is not None:
-            if hasattr(self.offloader, "mem_mark"):
-                self.offloader.mem_mark("llm_end")
-            if hasattr(self.offloader, "start_restore_for_backward"):
-                self.offloader.start_restore_for_backward()
-
-        # Post-LLM end-of-pipeline bubble backwards (stages 1..P-1)
-        self._owner_b_backward()
-
-        # Phase 3 tail transfer & balanced backward
-        self._p3_backward()
-
-        # Under overlap_grad_reduce=True, dispatch encoder grad sync explicitly now
-        # that every stage's bubble and Phase-3 backward has finished.
-        _start_pending_encoder_grad_sync(mimo_model, force_all_reduce=capture.force_all_reduce)
-
-        if original_finalize is not None:
-            original_finalize(
-                [mimo_model],
-                capture.num_tokens,
-                pg_collection=schedule_kwargs.get("pg_collection"),
-                force_all_reduce=capture.force_all_reduce,
-            )
-
-        if self.offloader is not None and hasattr(self.offloader, "end_step"):
-            self.offloader.end_step()
+            if self.offloader is not None and hasattr(self.offloader, "end_step"):
+                self.offloader.end_step()
         self._finish_step()
         return losses

@@ -26,22 +26,32 @@ from megatron.core.models.mimo.bubble_schedule.transport import (
     StepTimer,
     TaskRuntimeState,
 )
+from megatron.core.models.mimo.encoder_offload import (
+    BubbleEncoderOffload,
+    EncoderOffloadConfig,
+    PinnedHostArena,
+    encoder_ddp_buffers,
+)
 
 __all__ = [
     "BackwardPlacement",
+    "BubbleEncoderOffload",
     "BubbleEngineConfig",
     "BubbleScheduleEngine",
     "ChunkLedger",
     "DECOUPLED_BWD_INPUTS_KEY",
     "DecoupledPlannerConfig",
     "DecoupledWinPlanPlanner",
+    "EncoderOffloadConfig",
     "GradDelivery",
     "MicrobatchSpec",
     "P1_WIN_SHARD_KEY",
     "P3_WIN_SHARD_KEY",
+    "PinnedHostArena",
     "ReplicaTransport",
     "StepSchedule",
     "StepTimer",
     "TaskRuntimeState",
+    "encoder_ddp_buffers",
     "validate_schedule",
 ]

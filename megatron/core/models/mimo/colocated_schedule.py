@@ -43,6 +43,7 @@ import torch
 import torch.distributed as dist
 
 from megatron.core.hyper_comm_grid import HyperCommGrid
+from megatron.core.models.mimo.encoder_offload import encoder_ddp_buffers
 from megatron.core.pipeline_parallel import schedules
 
 
@@ -57,6 +58,7 @@ def colocated_forward_backward_with_pp(
     inputs_pre_sliced: bool = False,
     lm_forward_step=None,
     bubble_engine=None,
+    offload_encoder: bool = False,
     **schedule_kwargs,
 ):
     """Three-phase colocated training: encoder batch -> LLM pipeline -> encoder backward.
@@ -90,6 +92,9 @@ def colocated_forward_backward_with_pp(
             three-phase barrier schedule. Falls back cleanly to the standard
             three-phase schedule for ``forward_only=True``, PP == 1, or
             ``num_microbatches < pp_size``.
+        offload_encoder: When True (and not delegating to bubble_engine),
+            offload the modality encoders' DDP parameter and gradient buffers to host
+            memory during Phase 2 and reload them in place before Phase 3.
         **schedule_kwargs: Passed to forward_backward_pipelining_without_interleaving.
             Must include p2p_communicator, pg_collection, seq_length, micro_batch_size.
     """
@@ -137,6 +142,10 @@ def colocated_forward_backward_with_pp(
             detached_full, all_batches, num_microbatches, encoder_grid, llm_grid
         )
 
+    encoder_buffers = encoder_ddp_buffers(mimo_model) if offload_encoder else []
+    for buffer in encoder_buffers:
+        buffer.offload_to_cpu(move_params=True, move_grads=True)
+
     # ── Phase 2: LLM 1F1B pipeline ──────────────────────────────────────
     # Only LLM P2P communication (within PP group). No encoder collectives.
     cache_iter = iter(lm_data)
@@ -183,15 +192,19 @@ def colocated_forward_backward_with_pp(
     # would have passed — we forward them to the original finalize after
     # Phase 3 so per-token-loss configs see the correct global divisor and
     # any caller-requested all-reduce semantics are preserved.
-    with _deferred_finalize(mimo_model.config) as (original_finalize, capture):
-        losses = schedules.forward_backward_pipelining_without_interleaving(
-            forward_step_func=_lm_forward_step,
-            data_iterator=cache_iter,
-            model=[mimo_model],
-            num_microbatches=num_microbatches,
-            forward_only=forward_only,
-            **schedule_kwargs,
-        )
+    try:
+        with _deferred_finalize(mimo_model.config) as (original_finalize, capture):
+            losses = schedules.forward_backward_pipelining_without_interleaving(
+                forward_step_func=_lm_forward_step,
+                data_iterator=cache_iter,
+                model=[mimo_model],
+                num_microbatches=num_microbatches,
+                forward_only=forward_only,
+                **schedule_kwargs,
+            )
+    finally:
+        for buffer in encoder_buffers:
+            buffer.reload_from_cpu(move_params=True, move_grads=True)
 
     # ── Phase 3: Encoder backward (one pass, all ranks sync) ────────────
     # detached_full.grad was populated by Phase 2's per-microbatch LLM backward
