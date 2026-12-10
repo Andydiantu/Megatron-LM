@@ -2,8 +2,8 @@
 
 > **Branch**: `pr2-qwen3vl-empty-vision-grid` -> **Base**: `NVIDIA/Megatron-LM:main`
 > **Live PR**: https://github.com/NVIDIA/Megatron-LM/pull/10351
-> **HEAD**: `8d4324be7` (4 commits on `upstream/main`; squashed on merge)
-> **Diff**: 2 files (`megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` +20/-0, `tests/unit_tests/bridge/qwen_vl/test_vision_model_empty_grid.py` +500/-0)
+> **HEAD**: `a657192a0` (5 commits on `upstream/main`; squashed on merge)
+> **Diff**: 2 files (`megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` +20/-0, `tests/unit_tests/bridge/qwen_vl/test_vision_model_empty_grid.py` +511/-0)
 
 ---
 
@@ -60,7 +60,7 @@ torchrun --nproc_per_node=2 -m pytest -v tests/unit_tests/bridge/qwen_vl/test_vi
 ```
 
 - Single-rank CPU: **7 passed, 2 skipped** in 0.69s.
-- 2-GPU H20 `torchrun`: **9 passed** on both ranks (0 failed, 0 skipped).
+- 2-GPU & 8-GPU H20 `torchrun`: **9 passed** on all 8 ranks (0 failed, 0 skipped).
 - Lint & guardrails: `black --skip-magic-trailing-comma --skip-string-normalization --check`, `isort --check`, `ruff check --no-fix`, `tools/check_copyright.py`, and `tools/check_kernel_determinism_coverage.py` all pass (`rc=0`); 0 `parallel_state` calls.
 
 ## Code provenance
