@@ -13,7 +13,7 @@ This branch stores the RFC proposals, per-PR descriptions, and sanitized benchma
 | PR | Group | Branch | Base | PR Doc | Compare Diff |
 | --- | --- | --- | --- | --- | --- |
 | **PR-1** | Standalone (`main`) | `pr1-mimo-optimizer-decoupled-grad` (`dd9e2615f`) | `main` | [`PR1.md`](./PR1.md) | [diff](https://github.com/Andydiantu/Megatron-LM/compare/main...pr1-mimo-optimizer-decoupled-grad) |
-| **PR-2** | Standalone (`main`) | `pr2-qwen3vl-empty-vision-grid` (`63fead75a`) | `main` | [`PR2.md`](./PR2.md) | [diff](https://github.com/Andydiantu/Megatron-LM/compare/main...pr2-qwen3vl-empty-vision-grid) |
+| **PR-2** | Standalone (`main`) | `pr2-qwen3vl-empty-vision-grid` (`980915b58`) | `main` | [`PR2.md`](./PR2.md) | [diff](https://github.com/Andydiantu/Megatron-LM/compare/main...pr2-qwen3vl-empty-vision-grid) |
 | **PR-3** | RFC-1 | `pr3-mimo-finalize-grad-scaling` (`71f80199a`) | `base-pr4784` | [`PR3.md`](./PR3.md) | [diff](https://github.com/Andydiantu/Megatron-LM/compare/base-pr4784...pr3-mimo-finalize-grad-scaling) |
 | **PR-4** | RFC-1 | `pr4-colocated-variable-rows-and-cp` (`9d4e534c2`) | `pr3` | [`PR4.md`](./PR4.md) | [diff](https://github.com/Andydiantu/Megatron-LM/compare/pr3-mimo-finalize-grad-scaling...pr4-colocated-variable-rows-and-cp) |
 | **PR-5** | RFC-1 | `pr5-mimo-colocated-winplan` (`11a7fdacc`) | `pr4` | [`PR5.md`](./PR5.md) | [diff](https://github.com/Andydiantu/Megatron-LM/compare/pr4-colocated-variable-rows-and-cp...pr5-mimo-colocated-winplan) |

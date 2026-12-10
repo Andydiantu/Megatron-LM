@@ -2,8 +2,8 @@
 
 > **Branch**: `pr2-qwen3vl-empty-vision-grid` -> **Base**: `NVIDIA/Megatron-LM:main`
 > **Live PR**: https://github.com/NVIDIA/Megatron-LM/pull/10351
-> **HEAD**: `63fead75a` (2 commits on `upstream/main`: `d5ceb7722` + `63fead75a`)
-> **Diff**: 2 files (`megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` +95/-0, `tests/unit_tests/bridge/qwen_vl/test_vision_model_empty_grid.py` +372/-0)
+> **HEAD**: `980915b58` (3 commits on `upstream/main`: `d5ceb7722` + `980915b58`)
+> **Diff**: 2 files (`megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` +95/-0, `tests/unit_tests/bridge/qwen_vl/test_vision_model_empty_grid.py` +376/-0)
 
 ---
 
