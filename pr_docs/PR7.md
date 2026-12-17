@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Add schedule-driven encoder activation and DDP param/grad offload (Offload v2) -->
-<!-- Branch: pr7-mimo-encoder-offload | Base: pr6b-mimo-bubble-engine | Commit: d11214ab5 -->
+<!-- Branch: pr7-mimo-encoder-offload | Base: pr6b-mimo-bubble-engine | Commit: 9b6ef4a9d -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 

@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Support variable-row colocated bridge routing, dest CP>1 backward, and per-microbatch encoding -->
-<!-- Branch: pr4-colocated-variable-rows-and-cp | Base: pr3-mimo-finalize-grad-scaling | Commit: 9d4e534c2 -->
+<!-- Branch: pr4-colocated-variable-rows-and-cp | Base: pr3-mimo-finalize-grad-scaling | Commit: 09d8f5806 -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 

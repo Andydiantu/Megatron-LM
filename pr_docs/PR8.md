@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Add colocated ViT-in-PP-Bubble benchmark, functional resume test, and user guide -->
-<!-- Branch: pr8-mimo-bubble-example-and-bench | Base: pr7-mimo-encoder-offload | Commit: 9c55dbefc -->
+<!-- Branch: pr8-mimo-bubble-example-and-bench | Base: pr7-mimo-encoder-offload | Commit: 05657d94f -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 

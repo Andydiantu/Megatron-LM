@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Add BubbleScheduleEngine and wire ViT-in-PP-Bubble into colocated MIMO schedule -->
-<!-- Branch: pr6b-mimo-bubble-engine | Base: pr6a-mimo-bubble-ir-transport | Commit: 4c54617d7 -->
+<!-- Branch: pr6b-mimo-bubble-engine | Base: pr6a-mimo-bubble-ir-transport | Commit: b815f0e5e -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
