@@ -1,0 +1,31 @@
+ENV_VARS:
+  CUDA_DEVICE_MAX_CONNECTIONS: 1
+TEST_TYPE: regular
+MODE: pretrain
+MODEL_ARGS:
+  --pp: 4
+  --dp: 2
+  --num-microbatches: 8
+  --steps: 6
+  --warmup-steps: 1
+  --vit-layers: 8
+  --vit-hidden: 512
+  --vit-ffn-hidden: 2048
+  --vit-heads: 8
+  --llm-layers: 8
+  --llm-hidden: 512
+  --llm-ffn-hidden: 2048
+  --llm-heads: 8
+  --seq-length: 512
+  --planner-cap-scale: 0.25
+  --modes: bubble_offload
+  --checkpoint-step: 2
+METRICS:
+  - "lm loss"
+  - "mem-max-allocated-bytes"
+PRODUCTS:
+  - test_case: mimo_colocated_pp_bubble_resume_torch_dist
+    products:
+      - environment: dev
+        scope: nightly
+        platforms: dgx_h100

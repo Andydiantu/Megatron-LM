@@ -1,0 +1,39 @@
+{
+  "device_name": "NVIDIA H20-3e",
+  "topology": {
+    "world_size": 8,
+    "tp": 1,
+    "cp": 1,
+    "pp": 4,
+    "dp": 2,
+    "num_microbatches": 8
+  },
+  "mode": "bubble_offload",
+  "checkpoint_step": 2,
+  "lm loss": {
+    "start_step": 1,
+    "end_step": 6,
+    "step_interval": 1,
+    "continuous_values": {
+      "1": 10.479725,
+      "2": 10.477306,
+      "3": 10.488268,
+      "4": 10.479815,
+      "5": 10.469444,
+      "6": 10.461905
+    },
+    "resumed_values": {
+      "1": 10.479725,
+      "2": 10.4774,
+      "3": 10.488289,
+      "4": 10.479878,
+      "5": 10.469421,
+      "6": 10.461911
+    },
+    "max_abs_diff": 9.4e-05
+  },
+  "mem-max-allocated-gb": {
+    "continuous": 0.915,
+    "resumed": 1.379
+  }
+}

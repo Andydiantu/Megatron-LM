@@ -24,4 +24,5 @@ Guides for Megatron Core training and inference features.
 - [Megatron Energon](megatron_energon.md)
 - [Megatron RL](megatron_rl.md)
 - [Offline Logits Knowledge Distillation](offline_logits_distillation.md)
+- [Colocated MIMO ViT-in-PP-Bubble](mimo-colocated-bubble.md)
 - [Inference User Guide](../../mcore-inference-user-guide.md)
