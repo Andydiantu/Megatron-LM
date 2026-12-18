@@ -4,8 +4,8 @@
 > **Builds on**: `NVIDIA/Megatron-LM#4784` (LLM `PP > 1` colocated MIMO)
 > **Related upstream work**: `#4784` (`@yashaswikarnati`), `#5839` (`@yashaswikarnati`), `#8783` (`@zhongbozhu`), `#4790` (`@liding-nv`)
 > **Independent prerequisite bug fixes (ready directly on `main`)**:
-> - **PR-1** (`#10350`, `pr1-mimo-optimizer-decoupled-grad`): Pass `use_precision_aware_optimizer_no_fp8_or_ds_fp8` to `clip_grad` in `MimoOptimizer.step` (Main: 1 file `+1/-1`; Tests: 1 file `+94`).
-> - **PR-2** (`#10351`, `pr2-qwen3vl-empty-vision-grid`): Handle empty `grid_thw` / text-only microbatches & empty CP shards via a minimal 1-merged-token dummy forward + zero-anchored empty slice in `megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` and `model.py` (Main: 2 files `+43/-20`; Tests: 1 file `+874`).
+> - **PR-1** (`#10350` — approved, awaiting `@NVIDIA/core-adlr` CODEOWNER sign-off; `pr1-mimo-optimizer-decoupled-grad`): Pass `use_precision_aware_optimizer_no_fp8_or_ds_fp8` to `clip_grad` in `MimoOptimizer.step` (Main: 1 file `+1/-1`; Tests: 1 file `+94`).
+> - **PR-2** (`#10351` — **merged** into `main` on 2026-12-15; `pr2-qwen3vl-empty-vision-grid`): Handle empty `grid_thw` / text-only microbatches & empty CP shards via a minimal 1-merged-token dummy forward + zero-anchored empty slice in `megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` and `model.py` (Main: 2 files `+43/-20`; Tests: 1 file `+874`).
 
 ---
 
@@ -25,8 +25,8 @@ We propose a **small, non-invasive, 3-PR stack** (**~680 lines of core code** ac
 
 | PR | Branch | Scope & Key Files | Main Code | Tests |
 | --- | --- | --- | --- | --- |
-| **PR-3** | [`pr3-mimo-finalize-grad-scaling`](https://github.com/Andydiantu/Megatron-LM/compare/base-pr4784...pr3-mimo-finalize-grad-scaling) | Align encoder DDP gradient scaling with LLM in `megatron/core/models/mimo/_finalize.py` across all valid `(calculate_per_token_loss, average_in_collective)` combinations for both `fan_in` and `fan_out` hetero-DP | 1 file (`+61/-8`) | 1 file (`+542`) |
-| **PR-4** | [`pr4-colocated-variable-rows-and-cp`](https://github.com/Andydiantu/Megatron-LM/compare/pr3-mimo-finalize-grad-scaling...pr4-colocated-variable-rows-and-cp) | Variable-row routing (`_ColocatedCommunicateRows`), destination `CP > 1` backward scatter (`_sum_over_dest_cp`), topology validation, and `inputs_pre_sliced` per-microbatch encoding in `colocated_communicator.py`, `model/base.py`, `colocated_schedule.py` | 3 files (`+348/-61`) | 2 files (`+297/-6`) |
+| **PR-3** | [`pr3-mimo-finalize-grad-scaling`](https://github.com/Andydiantu/Megatron-LM/compare/base-pr4784...pr3-mimo-finalize-grad-scaling) | Align encoder DDP gradient scaling with LLM in `megatron/core/models/mimo/_finalize.py` across all valid `(calculate_per_token_loss, average_in_collective)` combinations for both `fan_in` and `fan_out` hetero-DP | 1 file (`+62/-9`) | 1 file (`+542`) |
+| **PR-4** | [`pr4-colocated-variable-rows-and-cp`](https://github.com/Andydiantu/Megatron-LM/compare/pr3-mimo-finalize-grad-scaling...pr4-colocated-variable-rows-and-cp) | Variable-row routing (`_ColocatedCommunicateRows`), destination `CP > 1` backward scatter (`_sum_over_dest_cp`), topology validation, and `inputs_pre_sliced` per-microbatch encoding in `colocated_communicator.py`, `model/base.py`, `colocated_schedule.py` | 3 files (`+351/-64`) | 2 files (`+303/-7`) |
 | **PR-5** | [`pr5-mimo-colocated-winplan`](https://github.com/Andydiantu/Megatron-LM/compare/pr4-colocated-variable-rows-and-cp...pr5-mimo-colocated-winplan) | Pure-Python, zero-communication, attention-aware window-level visual sharding planner (`WindowShardPlan` & `plan_window_subset`) in `megatron/core/models/mimo/colocated_winplan.py` | 1 new file (`+316`) | 1 file (`+232`) |
 
 > **Scope discipline**: This RFC intentionally stops at balanced 3-phase colocated execution (`WinPlan`). No 1F1B P2P hooks and no encoder CPU offloading are introduced here.

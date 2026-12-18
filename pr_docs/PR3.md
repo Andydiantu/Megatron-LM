@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Align encoder DDP gradient scaling with LLM in finalize_mimo_grads -->
-<!-- Branch: pr3-mimo-finalize-grad-scaling | Base: base-pr4784 (NVIDIA/Megatron-LM#4784) | Commit: 71f80199a -->
+<!-- Branch: pr3-mimo-finalize-grad-scaling | Base: base-pr4784 (NVIDIA/Megatron-LM#4784) | Commit: 208b9025a -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
@@ -50,6 +50,7 @@ Original implementation authored for `NVIDIA/Megatron-LM` (no external code copi
 - [x] I have added relevant unit tests
 - [ ] I have added relevant functional tests
 - [x] Kernel determinism check (`tools/check_kernel_determinism_coverage.py`) verified (no custom GPU kernels modified)
+- [x] Copyright header check (`tools/check_copyright.py`) verified
 - [x] Process group usage check (`tools/check_process_group_usage.py`) verified (0 new global `parallel_state` reads)
 - [x] I have added proper typing to my code
 - [ ] I have added relevant documentation

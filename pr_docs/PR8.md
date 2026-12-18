@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Add colocated ViT-in-PP-Bubble benchmark, functional resume test, and user guide -->
-<!-- Branch: pr8-mimo-bubble-example-and-bench | Base: pr7-mimo-encoder-offload | Commit: 05657d94f -->
+<!-- Branch: pr8-mimo-bubble-example-and-bench | Base: pr7-mimo-encoder-offload | Commit: 0edd92551 -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
@@ -54,6 +54,7 @@ Original implementation authored for `NVIDIA/Megatron-LM` (no external code copi
 - [x] I have added relevant unit tests
 - [x] I have added relevant functional tests
 - [x] Kernel determinism check (`tools/check_kernel_determinism_coverage.py`) verified (no custom GPU kernels modified)
+- [x] Copyright header check (`tools/check_copyright.py`) verified
 - [x] Process group usage check (`tools/check_process_group_usage.py`) verified (0 new global `parallel_state` reads)
 - [x] I have added proper typing to my code
 - [x] I have added relevant documentation

@@ -1,7 +1,7 @@
 # PR-2: `[Bridge][Qwen3-VL] Handle empty grid_thw in Qwen3VLVisionModel and Qwen3VLModel`
 
 > **Branch**: `pr2-qwen3vl-empty-vision-grid` -> **Base**: `NVIDIA/Megatron-LM:main`
-> **Live PR**: https://github.com/NVIDIA/Megatron-LM/pull/10351
+> **Live PR**: https://github.com/NVIDIA/Megatron-LM/pull/10351 (**Merged** into `NVIDIA/Megatron-LM:main` on 2026-12-15)
 > **HEAD**: `46287b3c3` (5 commits on `upstream/main`; squashed on merge)
 > **Diff**: 3 files (`megatron/bridge/models/qwen/qwen3/modeling/vision_model.py` +20/-0, `megatron/bridge/models/qwen/qwen3/modeling/model.py` +23/-20, `tests/unit_tests/bridge/qwen_vl/test_vision_model_empty_grid.py` +874/-0)
 

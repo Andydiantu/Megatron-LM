@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Add bubble-interleaved colocated schedule IR, online planner, and P2P transport -->
-<!-- Branch: pr6a-mimo-bubble-ir-transport | Base: pr5-mimo-colocated-winplan | Commit: e3b72d218 -->
+<!-- Branch: pr6a-mimo-bubble-ir-transport | Base: pr5-mimo-colocated-winplan | Commit: 5c7c9ede4 -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
@@ -44,6 +44,7 @@ Original implementation authored for `NVIDIA/Megatron-LM` (no external code copi
 - [x] I have added relevant unit tests
 - [ ] I have added relevant functional tests
 - [x] Kernel determinism check (`tools/check_kernel_determinism_coverage.py`) verified (no custom GPU kernels modified)
+- [x] Copyright header check (`tools/check_copyright.py`) verified
 - [x] Process group usage check (`tools/check_process_group_usage.py`) verified (0 new global `parallel_state` reads)
 - [x] I have added proper typing to my code
 - [ ] I have added relevant documentation

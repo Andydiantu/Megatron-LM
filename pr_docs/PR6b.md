@@ -1,5 +1,5 @@
 <!-- Suggested PR Title: [MIMO] Add BubbleScheduleEngine and wire ViT-in-PP-Bubble into colocated MIMO schedule -->
-<!-- Branch: pr6b-mimo-bubble-engine | Base: pr6a-mimo-bubble-ir-transport | Commit: b815f0e5e -->
+<!-- Branch: pr6b-mimo-bubble-engine | Base: pr6a-mimo-bubble-ir-transport | Commit: 85e48a5d4 -->
 
 - [x] I, the PR author, have personally reviewed every line of this PR.
 
@@ -47,6 +47,7 @@ Original implementation authored for `NVIDIA/Megatron-LM` (no external code copi
 - [x] I have added relevant unit tests
 - [ ] I have added relevant functional tests
 - [x] Kernel determinism check (`tools/check_kernel_determinism_coverage.py`) verified (no custom GPU kernels modified)
+- [x] Copyright header check (`tools/check_copyright.py`) verified
 - [x] Process group usage check (`tools/check_process_group_usage.py`) verified (0 new global `parallel_state` reads)
 - [x] I have added proper typing to my code
 - [ ] I have added relevant documentation
